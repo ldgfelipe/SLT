@@ -27,6 +27,7 @@ import {
 import { ClientSwitcher } from '@/components/layout/ClientSwitcher';
 import { logoutUser } from '@/app/actions/auth';
 import { Client, AppUser } from '@/types/database';
+import { canAccessModule } from '@/lib/growth/access';
 
 interface DashboardSidebarProps {
   clients: Client[];
@@ -47,25 +48,27 @@ export function DashboardSidebar({
   const isRoot = currentUser?.role === 'root';
 
   const navItems = [
-    { label: 'Pipelines', href: '/dashboard', icon: LayoutDashboard, exact: true },
-    { label: 'Clientes', href: '/dashboard/clients', icon: Building2, hidden: !isRoot },
-    { label: 'Contactos', href: '/dashboard/contacts', icon: Users },
-    { label: 'Formularios', href: '/dashboard/forms', icon: FileText },
-    { label: 'Tracking', href: '/dashboard/tracking', icon: Activity },
-    { label: 'Social', href: '/dashboard/social-accounts', icon: Share2 },
-    { label: 'Calendario', href: '/dashboard/calendar', icon: CalendarDays },
-    { label: 'IA Contenido', href: '/dashboard/ai-agent', icon: Brain },
-    { label: 'Ads', href: '/dashboard/campaigns', icon: Megaphone },
-    { label: 'Mail', href: '/dashboard/mail-center/campanas', icon: Mail },
-    { label: 'Listas', href: '/dashboard/mail-center/listas', icon: ListChecks },
-    { label: 'Importar', href: '/dashboard/mail-center/importar', icon: Upload },
-    { label: 'Validar', href: '/dashboard/mail-center/validacion', icon: BadgeCheck },
-    { label: 'Integraciones', href: '/dashboard/mail-center/integraciones', icon: Plug },
-    { label: 'Usuarios', href: '/dashboard/users', icon: ShieldAlert, hidden: !isRoot },
-    { label: 'Ajustes', href: '/dashboard/settings', icon: Settings, hidden: !isRoot },
+    { label: 'Pipelines', href: '/dashboard', icon: LayoutDashboard, exact: true, module: 'pipeline' },
+    { label: 'Clientes', href: '/dashboard/clients', icon: Building2, module: 'clients' },
+    { label: 'Contactos', href: '/dashboard/contacts', icon: Users, module: 'contacts' },
+    { label: 'Formularios', href: '/dashboard/forms', icon: FileText, module: 'forms' },
+    { label: 'Tracking', href: '/dashboard/tracking', icon: Activity, module: 'tracking' },
+    { label: 'Social', href: '/dashboard/social-accounts', icon: Share2, module: 'social' },
+    { label: 'Calendario', href: '/dashboard/calendar', icon: CalendarDays, module: 'calendar' },
+    { label: 'IA Contenido', href: '/dashboard/ai-agent', icon: Brain, module: 'ai' },
+    { label: 'Ads', href: '/dashboard/campaigns', icon: Megaphone, module: 'ads' },
+    { label: 'Mail', href: '/dashboard/mail-center/campanas', icon: Mail, module: 'mail' },
+    { label: 'Listas', href: '/dashboard/mail-center/listas', icon: ListChecks, module: 'mail' },
+    { label: 'Importar', href: '/dashboard/mail-center/importar', icon: Upload, module: 'mail' },
+    { label: 'Validar', href: '/dashboard/mail-center/validacion', icon: BadgeCheck, module: 'mail' },
+    { label: 'Integraciones', href: '/dashboard/mail-center/integraciones', icon: Plug, module: 'mail' },
+    { label: 'Usuarios', href: '/dashboard/users', icon: ShieldAlert, module: 'users' },
+    { label: 'Ajustes', href: '/dashboard/settings', icon: Settings, module: 'settings' },
   ];
 
-  const visibleItems = navItems.filter((item) => !item.hidden);
+  const visibleItems = navItems.filter(
+    (item) => !currentUser || canAccessModule(currentUser, item.module)
+  );
   const isActive = (href: string) => pathname === href || pathname.startsWith(href);
 
   // Cerrar menú móvil al navegar
@@ -132,7 +135,7 @@ interface MobileMenuContentProps {
   isRoot: boolean;
   pathname: string;
   isActive: (href: string) => boolean;
-  visibleItems: Array<{ label: string; href: string; icon: any; exact?: boolean; hidden?: boolean }>;
+  visibleItems: Array<{ label: string; href: string; icon: any; exact?: boolean; module?: string }>;
   onClose: () => void;
 }
 
@@ -192,7 +195,7 @@ function MobileMenuContent({
               {currentUser?.name || 'Admin'}
             </span>
             <span className="text-[11px] text-slate-300 block">
-              {isRoot ? 'SuperAdmin' : 'Cliente'}
+              {isRoot ? 'SuperAdmin' : currentUser?.role === 'collaborator' ? 'Colaborador' : 'Cliente'}
             </span>
           </div>
         </div>
@@ -219,7 +222,7 @@ interface SidebarContentProps {
   isRoot: boolean;
   pathname: string;
   isActive: (href: string) => boolean;
-  visibleItems: Array<{ label: string; href: string; icon: any; exact?: boolean; hidden?: boolean }>;
+  visibleItems: Array<{ label: string; href: string; icon: any; exact?: boolean; module?: string }>;
   mobile?: boolean;
 }
 
@@ -248,8 +251,8 @@ function SidebarContent({
           )}
         </Link>
 
-        {/* Client Switcher - solo en desktop */}
-        {!mobile && isRoot && (
+        {/* Client Switcher - solo en desktop; visible si hay más de un ambiente accesible */}
+        {!mobile && clients.length > 1 && (
           <ClientSwitcher clients={clients} activeClientId={activeClientId} />
         )}
 

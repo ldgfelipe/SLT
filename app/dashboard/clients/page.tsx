@@ -2,6 +2,7 @@ import { getSupabaseAdmin } from '@/lib/supabase/admin';
 import { CreateClientDialog } from '@/components/clients/CreateClientDialog';
 import { ClientsList } from '@/components/clients/ClientsList';
 import { getCurrentUser } from '@/app/actions/auth';
+import { canAccessModule } from '@/lib/growth/access';
 import { redirect } from 'next/navigation';
 import { cookies } from 'next/headers';
 
@@ -10,7 +11,10 @@ export const instant = false;
 export default async function ClientsPage() {
   const currentUser = await getCurrentUser();
   if (!currentUser) redirect('/login');
-  if (currentUser.role !== 'root') redirect('/dashboard');
+  // Root siempre; otros usuarios solo si les concedieron el módulo 'clients'
+  if (currentUser.role !== 'root' && !canAccessModule(currentUser, 'clients')) {
+    redirect('/dashboard');
+  }
 
   let clientsWithCounts: any[] = [];
   let activeClientId: string | undefined;
@@ -82,7 +86,7 @@ export default async function ClientsPage() {
           </p>
         </div>
 
-        <CreateClientDialog />
+        {currentUser.role === 'root' && <CreateClientDialog />}
       </div>
 
       {fetchError && (

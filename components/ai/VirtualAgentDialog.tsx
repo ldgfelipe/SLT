@@ -1,11 +1,13 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { X, Brain, Calendar, Image as ImageIcon, BarChart3, Save, Loader2, Copy, ExternalLink, Check, Settings } from 'lucide-react';
+import { X, Brain, Calendar, Image as ImageIcon, BarChart3, Save, Loader2, Copy, ExternalLink, Check, Settings, User } from 'lucide-react';
+import { usePathname } from 'next/navigation';
 import type { SocialProvider } from '@/types/database';
 import { PROVIDERS, SOCIAL_PROVIDERS } from '@/lib/growth/providers';
 import { Client } from '@/types/database';
 import { ClientSwitcher } from '@/components/layout/ClientSwitcher';
+import { CompanyProfileForm, type CompanyProfileData } from '@/components/ai/CompanyProfileForm';
 
 interface VirtualAgentDialogProps {
   open: boolean;
@@ -15,7 +17,7 @@ interface VirtualAgentDialogProps {
   isRoot?: boolean;
 }
 
-type ActiveTab = 'analyze' | 'plans' | 'images';
+type ActiveTab = 'analyze' | 'plans' | 'images' | 'profile';
 
 interface BusinessForm {
   business_name: string;
@@ -49,6 +51,7 @@ export function VirtualAgentDialog({
   activeClientId,
   isRoot = false
 }: VirtualAgentDialogProps) {
+  const pathname = usePathname();
   const [activeTab, setActiveTab] = useState<ActiveTab>('analyze');
   const [saving, setSaving] = useState(false);
   const [savedAnalysis, setSavedAnalysis] = useState<any>(null);
@@ -63,6 +66,27 @@ export function VirtualAgentDialog({
     brand_colors: '#0a1931, #00d4ff',
     tone: 'Profesional'
   });
+  
+  // NUEVO: Estado del perfil de empresa
+  const [showProfileForm, setShowProfileForm] = useState(false);
+  const [companyProfile, setCompanyProfile] = useState<CompanyProfileData>({
+    business_name: '',
+    category: '',
+    description: '',
+    target_audience: '',
+    competitors: '',
+    brand_colors: '#0a1931, #00d4ff',
+    tone: 'Profesional',
+    years_in_activity: undefined,
+    main_objectives: '',
+    unique_value_proposition: '',
+    geographic_location: '',
+    social_platforms: ['instagram', 'facebook'],
+    yearly_revenue: undefined,
+    number_employees: undefined,
+  });
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [savedProfiles, setSavedProfiles] = useState<any[]>([]);
 
   const [planForm, setPlanForm] = useState<PlanForm>({
     name: 'Plan de publicación semanal',
@@ -291,9 +315,12 @@ export function VirtualAgentDialog({
               <span className="text-xs bg-cyan-500/20 text-cyan-300 px-2 py-0.5 rounded-full">Plan: {generatedPlan.name}</span>
             )}
           </div>
-          <button onClick={onClose} className="rounded-lg p-2 text-slate-400 hover:text-white hover:bg-white/10 transition">
-            <X className="h-5 w-5" />
-          </button>
+          <div className="flex items-center gap-2">
+            <button onClick={() => setShowProfileForm(true)} className="rounded-lg p-2 text-slate-400 hover:text-white hover:bg-white/10 transition">
+              <User className="h-4 w-4" />
+              Perfil Empresa
+            </button>
+          </div>
         </div>
 
         {/* Client Switcher para root */}
@@ -319,6 +346,11 @@ export function VirtualAgentDialog({
             <ImageIcon className="h-4 w-4" />
             <span className="hidden sm:inline">Ver Publicaciones</span>
             <span className="sm:inline">Publicaciones ({posts.length})</span>
+          </button>
+          <button onClick={() => setActiveTab('profile')} className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition ${activeTab === 'profile' ? 'bg-[#00d4ff]/10 text-[#00d4ff] border border-[#00d4ff]/20' : 'text-slate-400 hover:text-white hover:bg-white/5'}`}>
+            <User className="h-4 w-4" />
+            <span className="hidden sm:inline">Perfil Empresa</span>
+            <span className="sm:inline">Perfil</span>
           </button>
         </div>
 
@@ -478,7 +510,15 @@ export function VirtualAgentDialog({
               </div>
             </div>
           )}
-        </div>
+
+          {activeTab === 'profile' && showProfileForm && (
+            <CompanyProfileForm
+              open={showProfileForm}
+              onClose={() => setShowProfileForm(false)}
+              clientId={activeClientId}
+              isRoot={isRoot}
+            />
+          )}
 
         {/* Footer */}
         <div className="flex justify-end gap-3 px-5 py-4 border-t border-white/10">
@@ -501,6 +541,7 @@ export function VirtualAgentDialog({
               Guardar en calendario
             </button>
           )}
+        </div>
         </div>
       </div>
     </div>

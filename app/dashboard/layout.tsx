@@ -1,10 +1,13 @@
 import { getSupabaseAdmin } from '@/lib/supabase/admin';
 import { cookies } from 'next/headers';
 import { DashboardSidebar } from '@/components/layout/DashboardSidebar';
+import { NotificationBell } from '@/components/ui/NotificationBell';
+import { ModuleGuard } from '@/components/permissions/ModuleGuard';
 import { getCurrentUser } from '@/app/actions/auth';
 import { redirect } from 'next/navigation';
 import { Client } from '@/types/database';
 
+// Bloquea el prerendering: el layout lee cookies() y consulta la BD por usuario/cliente activo.
 export const instant = false;
 
 export default async function DashboardLayout({
@@ -28,10 +31,23 @@ export default async function DashboardLayout({
 
     const supabase = getSupabaseAdmin();
 
-    // Si es Root, obtiene todos los clientes; si es client_admin, solo su cliente asignado
+    // Root ve todos los clientes; client_admin/collaborator solo sus ambientes habilitados
     let query = supabase.from('clients').select('*').order('name');
     if (currentUser.role === 'client_admin' && currentUser.client_id) {
       query = query.eq('id', currentUser.client_id);
+    } else if (currentUser.role === 'collaborator') {
+      const allowed =
+        currentUser.client_ids && currentUser.client_ids.length > 0
+          ? currentUser.client_ids
+          : currentUser.client_id
+            ? [currentUser.client_id]
+            : [];
+      // Sin ambientes habilitados, no puede ver ningún cliente
+      if (allowed.length > 0) {
+        query = query.in('id', allowed);
+      } else {
+        query = query.in('id', ['00000000-0000-0000-0000-000000000000']);
+      }
     }
 
     const { data: clientsData } = await query;
@@ -39,11 +55,17 @@ export default async function DashboardLayout({
     if (clientsData && clientsData.length > 0) {
       clients = clientsData;
 
-      // Si es client_admin, su ambiente SIEMPRE es su client_id
+      // client_admin: su ambiente SIEMPRE es su client_id
       if (currentUser.role === 'client_admin' && currentUser.client_id) {
         activeClientId = currentUser.client_id;
-      } else if (!activeClientId || !clients.some((c) => c.id === activeClientId)) {
-        activeClientId = clients[0].id;
+      }
+      // colaborador/root: el cookie debe apuntar a un ambiente que realmente tenga
+      // acceso; si no, se fija al primero de su lista (esto cierra el agujero de
+      // manipular el cookie slt_active_client_id hacia otros clientes)
+      else {
+        if (!activeClientId || !clients.some((c) => c.id === activeClientId)) {
+          activeClientId = clients[0].id;
+        }
       }
     }
   } catch (err) {
@@ -58,7 +80,13 @@ export default async function DashboardLayout({
         currentUser={currentUser}
       />
 
-      <main className="flex-1 flex flex-col overflow-hidden">
+      <main className="flex-1 flex flex-col overflow-hidden relative">
+        {/* Notification Bell */}
+        <NotificationBell activeClientId={activeClientId} />
+
+        {/* Redirige si la ruta actual es un módulo que el usuario no tiene permitido */}
+        <ModuleGuard currentUser={currentUser} />
+
         {children}
       </main>
     </div>

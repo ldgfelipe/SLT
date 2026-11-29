@@ -5,7 +5,7 @@ export interface Client {
   created_at: string;
 }
 
-export type UserRole = 'root' | 'client_admin';
+export type UserRole = 'root' | 'client_admin' | 'collaborator';
 
 export interface AppUser {
   id: string;
@@ -14,6 +14,10 @@ export interface AppUser {
   role: UserRole;
   client_id?: string | null;
   client?: Client | null;
+  /** null = sin restricción de módulos; [] = sin módulos; string[] = solo esos módulos */
+  modules?: string[] | null;
+  /** Ambientes habilitados (de user_clients; para colaboradores multi-ambiente) */
+  client_ids?: string[];
   created_at: string;
 }
 

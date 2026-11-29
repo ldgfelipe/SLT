@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { ShieldCheck, Loader2 } from 'lucide-react';
 import { getCurrentUser } from '@/app/actions/auth';
+import { canAccessModule } from '@/lib/growth/access';
 import { SECRET_KEY_KEYS } from '@/lib/app/keys';
 import { getSettingStatuses } from '@/lib/app/settings';
 import { AppSettingsForm } from '@/components/settings/AppSettingsForm';
@@ -31,7 +32,7 @@ export default function SettingsPage() {
           router.push('/login');
           return;
         }
-        if (currentUser.role !== 'root') {
+        if (currentUser.role !== 'root' && !canAccessModule(currentUser, 'settings')) {
           router.push('/dashboard');
           return;
         }

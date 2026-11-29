@@ -3,8 +3,26 @@
 import { getSupabaseAdmin } from '@/lib/supabase/admin';
 import { revalidatePath } from 'next/cache';
 import { cookies } from 'next/headers';
+import { getCurrentUser } from '@/app/actions/auth';
 
 export async function setActiveClient(clientId: string) {
+  // Validar que el usuario tiene acceso al ambiente que intenta activar
+  const currentUser = await getCurrentUser();
+  if (!currentUser) {
+    return { success: false, error: 'No autenticado' };
+  }
+  if (currentUser.role !== 'root') {
+    const allowed =
+      currentUser.client_ids && currentUser.client_ids.length > 0
+        ? currentUser.client_ids
+        : currentUser.client_id
+          ? [currentUser.client_id]
+          : [];
+    if (!allowed.includes(clientId)) {
+      return { success: false, error: 'No tienes acceso a ese ambiente' };
+    }
+  }
+
   const cookieStore = await cookies();
   cookieStore.set('slt_active_client_id', clientId, {
     path: '/',
@@ -25,6 +43,11 @@ export async function setActiveClient(clientId: string) {
 
 export async function createClientAccount(name: string, slug?: string) {
   try {
+    const currentUser = await getCurrentUser();
+    if (!currentUser || currentUser.role !== 'root') {
+      return { success: false, error: 'Solo el administrador Root puede crear clientes.' };
+    }
+
     const supabase = getSupabaseAdmin();
     const cleanSlug = (slug || name.toLowerCase().replace(/[^a-z0-9]/g, '-')).trim();
 
@@ -76,6 +99,11 @@ export async function createClientAccount(name: string, slug?: string) {
 
 export async function deleteClientAccount(clientId: string) {
   try {
+    const currentUser = await getCurrentUser();
+    if (!currentUser || currentUser.role !== 'root') {
+      return { success: false, error: 'Solo el administrador Root puede eliminar clientes.' };
+    }
+
     const supabase = getSupabaseAdmin();
 
     // 1. Verificar si el cliente tiene datos reales

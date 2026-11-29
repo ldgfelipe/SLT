@@ -49,20 +49,25 @@ async function getProviderConfig() {
     
     if (data) {
       const settings: Record<string, string> = {};
-      (data as any[]).forEach((row: any) => { settings[row.key] = row.value; });
+      if (Array.isArray(data)) {
+        data.forEach((row: any) => { settings[row.key] = row.value; });
+      } else {
+        // Si es un objeto único (como el resultado de .single())
+        settings[data.key] = data.value;
+      }
       
       const provider = settings.ia_provider || 'freellmapi';
-      const apiKey = settings.ia_api_key || '';
-      const model = settings.ia_model || PROVIDERS_CONFIG[provider]?.defaultModel || 'auto';
+      const providerConfig = PROVIDERS_CONFIG[provider as keyof typeof PROVIDERS_CONFIG];
+      const model = settings.ia_model || providerConfig?.defaultModel || 'auto';
       
       return {
         provider,
-        apiKey,
+        apiKey: settings.ia_api_key || '',
         model,
         temperature: parseFloat(settings.ia_temperature || '0.7'),
         maxTokens: parseInt(settings.ia_max_tokens || '4000'),
         timeout: parseInt(settings.ia_timeout || '30'),
-        config: PROVIDERS_CONFIG[provider] || PROVIDERS_CONFIG.freellmapi,
+        config: providerConfig || PROVIDERS_CONFIG.freellmapi,
       };
     }
   } catch (e) {
@@ -82,7 +87,7 @@ async function getProviderConfig() {
 }
 
 // Función auxiliar para análisis de negocio con proveedor configurable
-async function analyzeBusiness(data: any, config: any) {
+async function analyzeBusiness(data: any, config: any): Promise<any> {
   const provider = config.provider || 'freellmapi';
   const apiKey = config.apiKey || '';
   const model = config.model || 'auto';
