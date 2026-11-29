@@ -4,6 +4,8 @@ import { ClientsList } from '@/components/clients/ClientsList';
 import { getCurrentUser } from '@/app/actions/auth';
 import { canAccessModule } from '@/lib/growth/access';
 import { redirect } from 'next/navigation';
+import { ClientSwitcher } from '@/components/layout/ClientSwitcher';
+import { Client } from '@/types/database';
 import { cookies } from 'next/headers';
 
 export const instant = false;
@@ -18,6 +20,7 @@ export default async function ClientsPage() {
 
   let clientsWithCounts: any[] = [];
   let activeClientId: string | undefined;
+  let clients: Client[] = [];  // Inicializar vacío
   let fetchError: string | null = null;
 
   try {
@@ -78,7 +81,7 @@ export default async function ClientsPage() {
 
   return (
     <div className="flex flex-col h-full p-6 space-y-6 overflow-y-auto">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between space-y-2">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Gestión de Clientes</h1>
           <p className="text-sm text-slate-500">
@@ -88,6 +91,16 @@ export default async function ClientsPage() {
 
         {currentUser.role === 'root' && <CreateClientDialog />}
       </div>
+
+      {/* Selector de ambiente debajo del título - visible en desktop, oculto en móvil pequeño */}
+      {currentUser.role === 'root' && (
+        <div className="mt-4 flex items-center gap-2">
+          <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            Ambiente activo:
+          </label>
+          <ClientSwitcher clients={clients} activeClientId={activeClientId} />
+        </div>
+      )}
 
       {fetchError && (
         <div className="rounded-lg border border-rose-200 bg-rose-50 dark:bg-rose-950/30 dark:border-rose-900 p-4">
