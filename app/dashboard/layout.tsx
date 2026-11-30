@@ -7,7 +7,8 @@ import { getCurrentUser } from '@/app/actions/auth';
 import { redirect } from 'next/navigation';
 import { Client } from '@/types/database';
 
-// Bloquea el prerendering: el layout lee cookies() y consulta la BD por usuario/cliente activo.
+// Script de tracking SLT (pixel + SPA navigation + button clicks)
+// Se carga solo en el dashboard para no afectar otros dominios
 export const instant = false;
 
 export default async function DashboardLayout({
@@ -83,6 +84,13 @@ export default async function DashboardLayout({
       <main className="flex-1 flex flex-col overflow-hidden relative">
         {/* Notification Bell */}
         <NotificationBell activeClientId={activeClientId} />
+
+        {/* SLT Tracking Script - SPA navigation + button click tracking */}
+        <script
+          src="/slt-tracker.js"
+          data-site-id={process.env.NEXT_PUBLIC_SITE_ID || ''}
+          data-host={process.env.NEXT_PUBLIC_API_HOST || ''}
+        />
 
         {/* Redirige si la ruta actual es un módulo que el usuario no tiene permitido */}
         <ModuleGuard currentUser={currentUser} />

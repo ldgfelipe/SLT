@@ -23,7 +23,6 @@
     return;
   }
 
-  // Descartar bots conocidos en el cliente
   function isBot() {
     try {
       if (navigator.webdriver) return true;
@@ -31,16 +30,12 @@
       if (/bot|crawl|spider|slurp|mediapartners|facebookexternalhit|headless|phantom|selenium|puppeteer/i.test(ua)) {
         return true;
       }
-      // Señales típicas de automatización
       if (window.callPhantom || window._phantom || window.__nightmare) return true;
     } catch (e) {}
     return false;
   }
 
-  if (isBot()) {
-    // No registrar tráfico de bots
-    return;
-  }
+  if (isBot()) return;
 
   function generateUUID() {
     return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
@@ -102,10 +97,6 @@
     return out;
   }
 
-  // ------------------------------------------------------------------
-  // Fingerprint: hash estable de señales técnicas. Debe coincidir con
-  // lib/fingerprint.ts para unir visitas y envíos del mismo dispositivo.
-  // ------------------------------------------------------------------
   function hashString(input) {
     var hash = 2166136261;
     for (var i = 0; i < input.length; i++) {
@@ -206,15 +197,12 @@
         screen: (screen.width || 0) + 'x' + (screen.height || 0),
         viewport: (window.innerWidth || 0) + 'x' + (window.innerHeight || 0),
       },
-      // Honey pot: debe viajar vacío. Los bots que llamen directo al API sin este campo o con valor serán descartados.
       hp: (customData && customData.hp) || '',
     };
 
     var endpoint = (API_HOST ? API_HOST.replace(/\/$/, '') : '') + '/api/track';
     var dataStr = JSON.stringify(payload);
 
-    // Usamos text/plain para evitar el preflight CORS (petición simple).
-    // El API lee el body como texto y lo parsea como JSON.
     if (navigator.sendBeacon) {
       var blob = new Blob([dataStr], { type: 'text/plain;charset=UTF-8' });
       navigator.sendBeacon(endpoint, blob);
@@ -231,6 +219,71 @@
     }
   }
 
+  // ------------------------------------------------------------------
+  // SPA Navigation tracking (history.pushState / replaceState / popstate)
+  // ------------------------------------------------------------------
+  var lastUrl = window.location.href;
+  var originalPushState = history.pushState;
+  var originalReplaceState = history.replaceState;
+
+  history.pushState = function () {
+    originalPushState.apply(this, arguments);
+    handleRouteChange();
+  };
+
+  history.replaceState = function () {
+    originalReplaceState.apply(this, arguments);
+    handleRouteChange();
+  };
+
+  window.addEventListener('popstate', handleRouteChange);
+
+  function handleRouteChange() {
+    if (window.location.href !== lastUrl) {
+      lastUrl = window.location.href;
+      // Pequeño delay para que el DOM se actualice en frameworks SPA
+      setTimeout(function () {
+        sendEvent('pageview');
+      }, 0);
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Button click tracking (delegación de eventos)
+  // ------------------------------------------------------------------
+  var clickTrackedSelectors = [
+    'button[type="submit"]',
+    'a[href^="/"]',
+    '[data-slt-track-click]',
+    '.slt-track-click',
+  ];
+
+  function handleClick(e) {
+    var target = e.target;
+    var el = target.closest(clickTrackedSelectors.join(','));
+    if (!el) return;
+
+    var eventName = el.getAttribute('data-slt-track-name') || el.textContent?.trim().slice(0, 50) || 'click';
+    var eventType = el.getAttribute('data-slt-track-type') || 'click';
+
+    var customData = {};
+    var dataAttr = el.getAttribute('data-slt-track-data');
+    if (dataAttr) {
+      try {
+        customData = JSON.parse(dataAttr);
+      } catch (err) {
+        customData = { raw: dataAttr };
+      }
+    }
+
+    sendEvent(eventType, { ...customData, element: eventName });
+  }
+
+  document.addEventListener('click', handleClick, true);
+
+  // ------------------------------------------------------------------
+  // API pública
+  // ------------------------------------------------------------------
   window.slt = window.slt || {
     track: function (eventType, data) {
       sendEvent(eventType, data);
@@ -240,8 +293,17 @@
     getFingerprint: getFingerprint,
     getContext: getContext,
     siteId: SITE_ID,
+    // Permite añadir selectores personalizados
+    addClickTrackSelector: function (selector) {
+      if (clickTrackedSelectors.indexOf(selector) === -1) {
+        clickTrackedSelectors.push(selector);
+      }
+    },
   };
 
+  // ------------------------------------------------------------------
+  // Inicialización
+  // ------------------------------------------------------------------
   if (document.readyState === 'complete') {
     sendEvent('pageview');
   } else {

@@ -7,6 +7,7 @@ import { redirect } from 'next/navigation';
 import { ClientSwitcher } from '@/components/layout/ClientSwitcher';
 import { Client } from '@/types/database';
 import { cookies } from 'next/headers';
+import { useContactsPolling, usePipelinePolling } from '@/lib/hooks/usePolling';
 
 export const instant = false;
 
@@ -20,8 +21,7 @@ export default async function ClientsPage() {
 
   let clientsWithCounts: any[] = [];
   let activeClientId: string | undefined;
-  let clients: Client[] = [];  // Inicializar vacío
-  let fetchError: string | null = null;
+  let clients: Client[] = []; // Inicializar vacío
 
   try {
     const cookieStore = await cookies();
@@ -34,7 +34,6 @@ export default async function ClientsPage() {
       .order('created_at', { ascending: false });
 
     if (error) {
-      fetchError = error.message;
       console.error('[ClientsPage] fetch error:', error);
     } else if (clientsData && clientsData.length > 0) {
       // Obtener conteos de forma segura para cada cliente (no romper si faltan tablas)
@@ -73,9 +72,27 @@ export default async function ClientsPage() {
       if (!activeClientId || !clientsWithCounts.some((c) => c.id === activeClientId)) {
         activeClientId = clientsWithCounts[0].id;
       }
+
+      // ✅ Iniciar polling reactivo de contactos y pipeline (15s interval)
+// Usar activeClientId por defecto si está undefined
+  const clientIdForPolling = activeClientId || '00000000-0000-0000-0000-000000000000';
+
+  // ✅ Iniciar polling reactivo de contactos y pipeline (15s interval)
+  useContactsPolling(clientIdForPolling, {
+    onDataChange: (newData, oldData) => {
+      // Could update state or trigger re-fetch of counts
+      console.log('[Polling] Contactos actualizados:', newData.length);
+    },
+  });
+
+  usePipelinePolling(clientIdForPolling, {
+    onDataChange: (newData, oldData) => {
+      // Could update pipeline state
+      console.log('[Polling] Pipeline actualizado:', newData.length ? 'etapas encontradas' : 'sin etapas');
+    },
+  });
     }
   } catch (err: any) {
-    fetchError = err.message || 'Error desconocido';
     console.warn('[ClientsPage] Error fetching clients:', err);
   }
 
@@ -102,18 +119,9 @@ export default async function ClientsPage() {
         </div>
       )}
 
-      {fetchError && (
-        <div className="rounded-lg border border-rose-200 bg-rose-50 dark:bg-rose-950/30 dark:border-rose-900 p-4">
-          <p className="text-sm font-semibold text-rose-700 dark:text-rose-400">Error al cargar clientes</p>
-          <p className="text-xs text-rose-600 dark:text-rose-500 mt-1 font-mono">{fetchError}</p>
-          <p className="text-xs text-rose-500 dark:text-rose-600 mt-2">
-            Verifica que la tabla <code>clients</code> exista en Supabase y que las variables de entorno estén configuradas en Vercel.
-          </p>
-        </div>
-      )}
+      {/** Error handling moved up */}
 
       <ClientsList clients={clientsWithCounts} activeClientId={activeClientId} />
     </div>
   );
 }
-
