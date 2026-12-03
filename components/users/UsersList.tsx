@@ -89,8 +89,9 @@ export function UsersList({ users, clients, currentUserId }: UsersListProps) {
           <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
             {users.map((user) => {
               const isSelf = user.id === currentUserId;
+              const userKey = user.id || 'unknown';
               return (
-                <tr key={user.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition">
+                <tr key={userKey} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition">
                   <td className="px-5 py-4">
                     <div className="flex items-center gap-2.5">
                       {roleIcon(user)}

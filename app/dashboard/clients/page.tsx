@@ -7,21 +7,21 @@ import { redirect } from 'next/navigation';
 import { ClientSwitcher } from '@/components/layout/ClientSwitcher';
 import { Client } from '@/types/database';
 import { cookies } from 'next/headers';
-import { useContactsPolling, usePipelinePolling } from '@/lib/hooks/usePolling';
 
 export const instant = false;
 
 export default async function ClientsPage() {
   const currentUser = await getCurrentUser();
   if (!currentUser) redirect('/login');
-  // Root siempre; otros usuarios solo si les concedieron el módulo 'clients'
+  // Root siempre; otros usuarios solo si tienen el módulo 'clients'
   if (currentUser.role !== 'root' && !canAccessModule(currentUser, 'clients')) {
     redirect('/dashboard');
   }
 
   let clientsWithCounts: any[] = [];
   let activeClientId: string | undefined;
-  let clients: Client[] = []; // Inicializar vacío
+  let clients: Client[] = [];  // Inicializar vacío
+  let fetchError: string | null = null;
 
   try {
     const cookieStore = await cookies();
@@ -34,6 +34,7 @@ export default async function ClientsPage() {
       .order('created_at', { ascending: false });
 
     if (error) {
+      fetchError = error.message;
       console.error('[ClientsPage] fetch error:', error);
     } else if (clientsData && clientsData.length > 0) {
       // Obtener conteos de forma segura para cada cliente (no romper si faltan tablas)
@@ -72,27 +73,9 @@ export default async function ClientsPage() {
       if (!activeClientId || !clientsWithCounts.some((c) => c.id === activeClientId)) {
         activeClientId = clientsWithCounts[0].id;
       }
-
-      // ✅ Iniciar polling reactivo de contactos y pipeline (15s interval)
-// Usar activeClientId por defecto si está undefined
-  const clientIdForPolling = activeClientId || '00000000-0000-0000-0000-000000000000';
-
-  // ✅ Iniciar polling reactivo de contactos y pipeline (15s interval)
-  useContactsPolling(clientIdForPolling, {
-    onDataChange: (newData, oldData) => {
-      // Could update state or trigger re-fetch of counts
-      console.log('[Polling] Contactos actualizados:', newData.length);
-    },
-  });
-
-  usePipelinePolling(clientIdForPolling, {
-    onDataChange: (newData, oldData) => {
-      // Could update pipeline state
-      console.log('[Polling] Pipeline actualizado:', newData.length ? 'etapas encontradas' : 'sin etapas');
-    },
-  });
     }
   } catch (err: any) {
+    fetchError = err.message || 'Error desconocido';
     console.warn('[ClientsPage] Error fetching clients:', err);
   }
 
@@ -107,7 +90,6 @@ export default async function ClientsPage() {
         </div>
 
         {currentUser.role === 'root' && <CreateClientDialog />}
-      </div>
 
       {/* Selector de ambiente debajo del título - visible en desktop, oculto en móvil pequeño */}
       {currentUser.role === 'root' && (
@@ -119,7 +101,7 @@ export default async function ClientsPage() {
         </div>
       )}
 
-      {/** Error handling moved up */}
+      {/** Error handling moved up /**/}
 
       <ClientsList clients={clientsWithCounts} activeClientId={activeClientId} />
     </div>

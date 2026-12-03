@@ -49,9 +49,15 @@ create index if not exists idx_business_profiles_activo
 alter table public.business_profiles enable row level security;
 
 -- Políticas: usuarios ven solo sus propios perfiles
-create policy "Users view own business profiles" 
-on public.business_profiles for select to authenticated
-using (client_id in (select u.client_id from users u where u.id = auth.uid()));
+-- Usamos DO bloque para compatibilidad con versiones de PG que no tienen IF NOT EXISTS para POLICY
+do $$
+begin
+  if not exists (select 1 from pg_policy where polname = 'Users view own business profiles') then
+    create policy "Users view own business profiles" 
+    on public.business_profiles for select to authenticated
+    using (client_id in (select u.client_id from users u where u.id = auth.uid()));
+  end if;
+end$$;
 
 -- SuperAdmin ve todos
 drop policy if exists "Service role manages business profiles" on public.business_profiles;

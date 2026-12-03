@@ -8,7 +8,7 @@ import { redirect } from 'next/navigation';
 import { ClientSwitcher } from '@/components/layout/ClientSwitcher';
 import { Client } from '@/types/database';
 import { cookies } from 'next/headers';
-import { useContactsPolling, usePipelinePolling } from '@/lib/hooks/usePolling';
+import { UserRealtime } from '@/components/users/UserRealtime';
 
 export const instant = false;
 
@@ -53,30 +53,14 @@ export default async function UsersPage() {
     fetchError = 'Error de conexión';
   }
 
-  // ✅ Iniciar polling reactivo de contactos y pipeline (15s interval)
-// Usar activeClientId por defecto si está undefined
-  const clientIdForPolling = activeClientId || '00000000-0000-0000-0000-000000000000';
-
-  // ✅ Iniciar polling reactivo de contactos y pipeline (15s interval)
-  useContactsPolling(clientIdForPolling, {
-    onDataChange: (newData, oldData) => {
-      console.log('[Polling Usuarios] Contactos actualizados:', newData.length);
-    },
-  });
-
-  usePipelinePolling(clientIdForPolling, {
-    onDataChange: (newData, oldData) => {
-      console.log('[Polling Pipeline] Pipeline actualizado para cliente', activeClientId);
-    },
-  });
-
   return (
     <div className="flex flex-col h-full p-6 space-y-6 overflow-y-auto">
       <div className="flex items-center justify-between space-y-2">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Usuarios y Permisos</h1>
           <p className="text-sm text-slate-500">
-            Crea colaboradores, asigna los ambientes donde trabajan y restringe los módulos del panel a los que pueden acceder.
+            Crea colaboradores, asigna los ambientes donde trabajan y restringe los
+            módulos del panel a los que pueden acceder.
           </p>
         </div>
 
@@ -86,7 +70,7 @@ export default async function UsersPage() {
       {fetchError && (
         <div className="rounded-lg border border-rose-200 bg-rose-50 dark:bg-rose-950/30 dark:border-rose-900 p-4">
           <p className="text-sm font-semibold text-rose-700 dark:text-rose-400">Error</p>
-          <p className="text-xs text-rose-600 dark:text-rose-rose-600 dark:text-rose-600 mt-1 font-mono">{fetchError}</p>
+          <p className="text-xs text-rose-600 dark:text-rose-600 dark:text-rose-600 mt-1 font-mono">{fetchError}</p>
         </div>
       )}
 
@@ -99,6 +83,8 @@ export default async function UsersPage() {
           <ClientSwitcher clients={clients} activeClientId={activeClientId} />
         </div>
       )}
+
+      <UserRealtime clients={clients} currentUserId={currentUser.id} />
 
       <UsersList users={users} clients={clients} currentUserId={currentUser.id} />
     </div>

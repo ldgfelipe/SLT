@@ -118,8 +118,8 @@ export function UserPermissionsDialog({ user, clients, onClose }: UserPermission
                   {isClientAdmin ? 'Ambiente Asignado' : 'Ambientes Habilitados'}
                 </label>
                 <div className="space-y-1.5 max-h-32 overflow-y-auto border border-slate-200 dark:border-slate-700 rounded-lg p-2.5">
-                  {clients.map((c) => (
-                    <label key={c.id} className="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300">
+                  {clients.map((c, idx) => (
+                    <label key={c.id || `client-${idx}`} className="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300">
                       <input
                         type="checkbox"
                         checked={clientIds.includes(c.id)}

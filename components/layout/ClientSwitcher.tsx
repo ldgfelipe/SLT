@@ -62,11 +62,12 @@ export function ClientSwitcher({ clients, activeClientId }: ClientSwitcherProps)
             </div>
 
             <div className="max-h-56 overflow-y-auto py-1">
-              {clients.map((client) => {
+              {clients.map((client, idx) => {
                 const isSelected = client.id === activeClient?.id;
+                const clientId = client.id || `client-${idx}`;
                 return (
                   <button
-                    key={client.id}
+                    key={clientId}
                     onClick={() => handleSelect(client.id)}
                     className="w-full flex items-center justify-between px-3 py-2 text-xs text-left hover:bg-slate-50 dark:hover:bg-slate-800/60 transition"
                   >

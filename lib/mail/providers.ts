@@ -244,5 +244,13 @@ export function providerShort(id: string): string {
 export function providerFields(id: string, via: 'api' | 'smtp'): FieldDef[] {
   const def = MAIL_PROVIDER_MAP[id];
   if (!def) return [];
-  return via === 'smtp' ? def.smtpFields : def.apiFields;
+  if (via === 'smtp') {
+    // Combinar: campos comunes + campos específicos del proveedor (sin duplicar user/pass)
+    const commonNames = new Set(SMTP_COMMON.map(f => f.name));
+    const common = SMTP_COMMON.filter(f => commonNames.has(f.name)); // todos los comunes
+    // Campos específicos del proveedor, pero quitando user/pass que ya están en comunes
+    const specific = def.smtpFields.filter(f => !commonNames.has(f.name));
+    return [...common, ...specific];
+  }
+  return def.apiFields;
 }
