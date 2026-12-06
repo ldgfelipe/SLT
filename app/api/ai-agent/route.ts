@@ -463,18 +463,18 @@ export async function POST(request: NextRequest) {
         // Completar con el perfil guardado del cliente: "Analizar negocio"
         // debe usar los datos que ya se tienen, aunque el diálogo no los mande.
         const ctx = await loadBusinessContext(supabase, clientId);
-        const saved = ctx.profile;
+        const savedProfile = ctx.profile;
         business_name =
           (typeof business_name === 'string' && business_name.trim()
             ? business_name.trim()
             : ctx.businessName) || undefined;
-        category = category || saved?.sector || undefined;
-        description = description || saved?.propuesta_de_valor || undefined;
-        target_audience = target_audience || saved?.publico_objetivo || undefined;
+        category = category || savedProfile?.sector || undefined;
+        description = description || savedProfile?.propuesta_de_valor || undefined;
+        target_audience = target_audience || savedProfile?.publico_objetivo || undefined;
         const competitorList = toTextArray(competitors);
-        competitors = competitorList.length > 0 ? competitorList : saved?.competidores || [];
+        competitors = competitorList.length > 0 ? competitorList : savedProfile?.competidores || [];
         brand_colors = toTextArray(brand_colors);
-        tone = tone || saved?.tono_marca || 'Profesional';
+        tone = tone || savedProfile?.tono_marca || 'Profesional';
 
         if (!business_name) {
           return NextResponse.json(
