@@ -41,7 +41,6 @@ export function DashboardSidebar({
   currentUser,
 }: DashboardSidebarProps) {
   const pathname = usePathname();
-  const [mobileOpen, setMobileOpen] = React.useState(false);
   const [collapsed, setCollapsed] = React.useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
 
@@ -73,9 +72,8 @@ export function DashboardSidebar({
 
   // Cerrar menú móvil al navegar
   React.useEffect(() => {
-    if (mobileOpen) setMobileOpen(false);
-    if (mobileMenuOpen) setMobileMenuOpen(false);
-  }, [pathname, mobileOpen, mobileMenuOpen]);
+    setMobileMenuOpen(false);
+  }, [pathname]);
 
   return (
     <>
