@@ -1,9 +1,8 @@
 'use client';
 
-import React, { useState, useRef, useEffect } from 'react';
-import { X, Check, Loader2, Search, Settings, MapPin, Flag, FileText, Calendar, Shield, CalendarDays, Megaphone, Users, File, AlertCircle, Trash2, Edit3 } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { X, Loader2, AlertCircle } from 'lucide-react';
 import { usePathname } from 'next/navigation';
-import { Client } from '@/types/database';
 
 interface CompanyProfileFormProps {
   open: boolean;
@@ -30,6 +29,15 @@ export interface CompanyProfileData {
   [key: string]: any; // Permite acceso dinámico como profile[field.key]
 }
 
+interface StepField {
+  key: string;
+  label: string;
+  type: 'text' | 'select' | 'textarea';
+  required?: boolean;
+  placeholder?: string;
+  options?: string[];
+}
+
 export function CompanyProfileForm({
   open,
   onClose,
@@ -37,7 +45,6 @@ export function CompanyProfileForm({
   isRoot,
 }: CompanyProfileFormProps) {
   const pathname = usePathname();
-  const [showForm, setShowForm] = useState(false);
   const [step, setStep] = useState<1 | 2 | 3 | 4 | 5>(1);
   const [profile, setProfile] = useState<CompanyProfileData>({
     business_name: '',
@@ -56,30 +63,39 @@ export function CompanyProfileForm({
     number_employees: undefined,
   } as CompanyProfileData);
   const [saving, setSaving] = useState(false);
-  const [savedProfiles, setSavedProfiles] = useState<any[]>([]);
-  const [focusedField, setFocusedField] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const handleSaveProfile = async () => {
+    if (!profile.business_name || !String(profile.business_name).trim()) {
+      setError('El nombre del negocio es requerido.');
+      setStep(1);
+      return;
+    }
     setSaving(true);
+    setError(null);
     try {
-      const profileData = {
-        ...profile,
-        client_id: clientId,
-        updated_at: new Date().toISOString(),
-      };
-
-      // Guardar en business_analyses
-      await fetch('/api/ai-agent?action=get_analyses')
-        .then(res => res.json())
-        .then(data => data.analyses);
-
+      const response = await fetch('/api/ai-agent', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'save_business_profile',
+          ...profile,
+          client_id: clientId,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        setError(data.error || 'Error al guardar el perfil.');
+        setSaving(false);
+        return;
+      }
       setSaving(false);
-      setShowForm(false);
       onClose();
       alert('Perfil guardado exitosamente');
-    } catch (error) {
-      console.error('Error:', error);
-      alert('Error al guardar');
+    } catch (err) {
+      console.error('Error al guardar el perfil:', err);
+      setError('Error de conexión al guardar el perfil.');
       setSaving(false);
     }
   };
@@ -92,7 +108,7 @@ export function CompanyProfileForm({
     if (step > 1) setStep((step - 1) as 1 | 2 | 3 | 4 | 5);
   };
 
-  const steps = [
+  const steps: StepField[][] = [
     [
       { key: 'business_name', label: 'Nombre', type: 'text', required: true, placeholder: 'Nombre del negocio' },
       { key: 'category', label: 'Categoría', type: 'select', required: true, options: ['Retail', 'Food', 'Service', 'Tech', 'Beauty', 'Health', 'Education', 'Travel'] },
@@ -117,22 +133,83 @@ export function CompanyProfileForm({
     ],
   ];
 
+  // Precargar el perfil guardado al abrir el formulario
   useEffect(() => {
-    // Cargar perfiles guardados
-    fetch('/api/ai-agent?action=get_analyses')
-      .then(res => res.json())
-      .then(data => setSavedProfiles(data.analyses || []));
-  }, [clientId]);
+    if (!open) return;
+    let cancelled = false;
+    const loadProfile = async () => {
+      setLoading(true);
+      setError(null);
+      try {
+        const response = await fetch('/api/ai-agent', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'get_business_profile', client_id: clientId }),
+        });
+        const data = await response.json();
+        if (cancelled) return;
+        if (response.ok) {
+          const p = data.profile;
+          setProfile((prev) => ({
+            ...prev,
+            business_name: data.business_name || prev.business_name,
+            category: p?.sector || prev.category,
+            description: p?.propuesta_de_valor || prev.description,
+            target_audience: p?.publico_objetivo || prev.target_audience,
+            competitors: Array.isArray(p?.competidores) ? p.competidores.join(', ') : prev.competitors,
+            tone: p?.tono_marca || prev.tone,
+            main_objectives: p?.objetivo_principal || prev.main_objectives,
+            unique_value_proposition: p?.propuesta_de_valor || prev.unique_value_proposition,
+            geographic_location: p?.ubicacion || prev.geographic_location,
+          }));
+        }
+      } catch (err) {
+        console.error('Error cargando el perfil de empresa:', err);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+    loadProfile();
+    return () => {
+      cancelled = true;
+    };
+  }, [open, clientId]);
+
+  const fieldValue = (field: StepField): string => {
+    const value = profile[field.key];
+    if (Array.isArray(value)) return value[0] || '';
+    return value ?? '';
+  };
+
+  const handleFieldChange = (field: StepField, value: string) => {
+    if (field.key === 'social_platforms') {
+      setProfile((prev) => ({ ...prev, social_platforms: value ? [value.toLowerCase()] : [] }));
+    } else {
+      setProfile((prev) => ({ ...prev, [field.key]: value }));
+    }
+  };
 
   return (
     <div className="fixed inset-0 z-[1001] flex items-center justify-center bg-black/80 backdrop-blur-sm">
       <div className="w-full max-w-md bg-[#0a1931] rounded-2xl border border-white/10 shadow-2xl max-h-screen overflow-y-auto p-4">
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-xl font-bold text-white">Perfil Empresa</h2>
-          <button onClick={() => setShowForm(false)} className="text-slate-400 hover:text-white">
+          <button onClick={onClose} className="text-slate-400 hover:text-white">
             <X className="h-5 w-5" />
           </button>
         </div>
+
+        {loading && (
+          <p className="flex items-center gap-2 text-sm text-slate-400 mb-3">
+            <Loader2 className="h-4 w-4 animate-spin" /> Cargando perfil...
+          </p>
+        )}
+
+        {error && (
+          <p className="flex items-start gap-2 text-sm text-red-400 bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2 mb-3">
+            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" /> {error}
+          </p>
+        )}
 
         <div className="space-y-3">
           {steps[step - 1].map((field) => (
@@ -140,15 +217,38 @@ export function CompanyProfileForm({
               <label className="text-sm text-slate-300">
                 {field.label}{field.required && <span className="text-red-500"> *</span>}
               </label>
-              <input
-                type={field.type}
-                value={profile[field.key] || ''}
-                onChange={(e) => setProfile(prev => ({ ...prev, [field.key]: e.target.value }))}
-                placeholder={field.placeholder}
-                required={field.required}
-                className="w-full rounded border border-white/10 px-2 py-1 bg-[#0c1f3d] text-sm text-white placeholder:text-slate-500"
-              />
-              {field.required && !profile[field.key] && (
+              {field.type === 'select' ? (
+                <select
+                  value={fieldValue(field)}
+                  onChange={(e) => handleFieldChange(field, e.target.value)}
+                  required={field.required}
+                  className="w-full rounded border border-white/10 px-2 py-1 bg-[#0c1f3d] text-sm text-white"
+                >
+                  <option value="">Selecciona</option>
+                  {field.options?.map((option) => (
+                    <option key={option} value={option}>{option}</option>
+                  ))}
+                </select>
+              ) : field.type === 'textarea' ? (
+                <textarea
+                  value={fieldValue(field)}
+                  onChange={(e) => handleFieldChange(field, e.target.value)}
+                  placeholder={field.placeholder}
+                  required={field.required}
+                  rows={3}
+                  className="w-full rounded border border-white/10 px-2 py-1 bg-[#0c1f3d] text-sm text-white placeholder:text-slate-500 resize-y"
+                />
+              ) : (
+                <input
+                  type={field.type}
+                  value={fieldValue(field)}
+                  onChange={(e) => handleFieldChange(field, e.target.value)}
+                  placeholder={field.placeholder}
+                  required={field.required}
+                  className="w-full rounded border border-white/10 px-2 py-1 bg-[#0c1f3d] text-sm text-white placeholder:text-slate-500"
+                />
+              )}
+              {field.required && !fieldValue(field) && (
                 <p className="text-xs text-red-500">Requerido</p>
               )}
             </div>
@@ -157,8 +257,12 @@ export function CompanyProfileForm({
 
         <div className="flex gap-2 mt-4">
           <button onClick={prevStep} disabled={step === 1} className="flex-1 py-1 bg-slate-600 text-white text-sm rounded">Anterior</button>
-          <button onClick={nextStep} disabled={saving} className="flex-1 py-1 bg-cyan-600 text-white text-sm rounded hover:bg-cyan-500 transition">
-            {step < 5 ? 'Siguiente' : 'Guardar'}
+          <button
+            onClick={step < 5 ? nextStep : handleSaveProfile}
+            disabled={saving || loading}
+            className="flex-1 py-1 bg-cyan-600 text-white text-sm rounded hover:bg-cyan-500 transition disabled:opacity-60"
+          >
+            {saving ? 'Guardando...' : step < 5 ? 'Siguiente' : 'Guardar'}
           </button>
         </div>
       </div>

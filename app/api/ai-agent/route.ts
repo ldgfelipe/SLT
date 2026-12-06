@@ -241,6 +241,26 @@ function generateImagePrompt(data: any, config: any) {
   return `Prompt creativo para: ${data.prompt} • Proveedor: ${provider} • Modelo: ${model}`;
 }
 
+
+// Normaliza el objetivo del formulario al enum del CHECK de business_profiles.
+// Si no es reconocible, null (para no romper el CHECK).
+function normalizeObjetivoPrincipal(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const v = value.trim().toLowerCase();
+  if (['trafico_a_funnel', 'aumentar_presencia_de_marca', 'leads', 'ventas'].includes(v)) return v;
+  if (v.includes('funnel') || v.includes('tráfic') || v.includes('trafic')) return 'trafico_a_funnel';
+  if (v.includes('marca') || v.includes('presencia') || v.includes('visibilidad')) return 'aumentar_presencia_de_marca';
+  if (v.includes('lead')) return 'leads';
+  if (v.includes('venta')) return 'ventas';
+  return null;
+}
+
+function toTextArray(value: unknown): string[] {
+  if (Array.isArray(value)) return value.map((v) => String(v).trim()).filter(Boolean);
+  if (typeof value === 'string') return value.split(',').map((s) => s.trim()).filter(Boolean);
+  return [];
+}
+
 // Endpoint principal
 export async function POST(request: NextRequest) {
   const user = await getCurrentUser();
@@ -275,6 +295,17 @@ export async function POST(request: NextRequest) {
     if (clients && clients.length > 0) {
       clientId = clients[0].id;
     }
+  }
+
+  // El payload puede indicar el ambiente activo (p. ej. el formulario de perfil);
+  // se respeta solo si el usuario tiene acceso a ese cliente.
+  const requestedClientId =
+    typeof (payload as any)?.client_id === 'string' ? (payload as any).client_id : null;
+  if (requestedClientId && requestedClientId !== clientId) {
+    if (!canAccessClient(user, requestedClientId)) {
+      return NextResponse.json({ error: 'No tienes acceso a ese cliente.' }, { status: 403 });
+    }
+    clientId = requestedClientId;
   }
 
   // Para acciones que no requieren guardado, permitir sin client_id
@@ -400,6 +431,108 @@ export async function POST(request: NextRequest) {
         }, { status: 200 });
       }
 
+      case 'save_business_profile': {
+        const {
+          business_name,
+          category,
+          description,
+          target_audience,
+          competitors,
+          tone,
+          main_objectives,
+          unique_value_proposition,
+          geographic_location,
+        } = payload as {
+          business_name?: string;
+          category?: string;
+          description?: string;
+          target_audience?: string;
+          competitors?: string | string[];
+          tone?: string;
+          main_objectives?: string;
+          unique_value_proposition?: string;
+          geographic_location?: string;
+        };
+
+        if (!business_name || !String(business_name).trim()) {
+          return NextResponse.json({ error: 'business_name es requerido.' }, { status: 400 });
+        }
+
+        const propuesta =
+          (unique_value_proposition && String(unique_value_proposition).trim()) ||
+          (description && String(description).trim()) ||
+          null;
+
+        // Desactivar el perfil activo anterior del cliente (solo 1 activo a la vez)
+        const { error: deactivateError } = await supabase
+          .from('business_profiles')
+          .update({ activo: false })
+          .eq('client_id', clientId)
+          .eq('activo', true);
+        if (deactivateError) {
+          return NextResponse.json(
+            { error: `No se pudo guardar el perfil: ${deactivateError.message}` },
+            { status: 500 }
+          );
+        }
+
+        const { data: saved, error: insertError } = await supabase
+          .from('business_profiles')
+          .insert({
+            client_id: clientId,
+            sector: category || null,
+            propuesta_de_valor: propuesta,
+            publico_objetivo: target_audience || null,
+            ubicacion: geographic_location || null,
+            tono_marca: tone || 'profesional',
+            competidores: toTextArray(competitors),
+            objetivo_principal: normalizeObjetivoPrincipal(main_objectives),
+            activo: true,
+          })
+          .select()
+          .single();
+        if (insertError) {
+          return NextResponse.json(
+            { error: `No se pudo guardar el perfil: ${insertError.message}` },
+            { status: 500 }
+          );
+        }
+
+        // El nombre del negocio vive en clients.name (business_profiles no tiene columna de nombre)
+        const { data: clientRow } = await supabase
+          .from('clients')
+          .select('name')
+          .eq('id', clientId)
+          .single();
+        if (clientRow && clientRow.name !== business_name) {
+          await supabase.from('clients').update({ name: business_name }).eq('id', clientId);
+        }
+
+        return NextResponse.json({ profile: saved }, { status: 201 });
+      }
+
+      case 'get_business_profile': {
+        const { data: profile } = await supabase
+          .from('business_profiles')
+          .select('*')
+          .eq('client_id', clientId)
+          .eq('activo', true)
+          .order('creado_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        const { data: clientRow } = await supabase
+          .from('clients')
+          .select('name')
+          .eq('id', clientId)
+          .single();
+
+        return NextResponse.json(
+          { profile: profile || null, business_name: clientRow?.name || null },
+          { status: 200 }
+        );
+      }
+
       case 'get_analyses': {
         const { data } = await supabase
           .from('business_analyses')
@@ -467,7 +600,7 @@ export async function POST(request: NextRequest) {
 
       default:
         return NextResponse.json({ 
-          error: 'Acción no válida. Usa: analyze_business, generate_content_plan, generate_image_prompt, get_analyses, get_plans, get_generated_images' 
+          error: 'Acción no válida. Usa: analyze_business, generate_content_plan, generate_image_prompt, get_analyses, get_plans, get_generated_images, save_business_profile, get_business_profile' 
         }, { status: 400 });
     }
   } catch (error: any) {

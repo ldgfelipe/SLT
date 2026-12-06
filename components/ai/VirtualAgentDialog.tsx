@@ -316,7 +316,7 @@ export function VirtualAgentDialog({
             )}
           </div>
           <div className="flex items-center gap-2">
-            <button onClick={() => setShowProfileForm(true)} className="rounded-lg p-2 text-slate-400 hover:text-white hover:bg-white/10 transition">
+            <button onClick={() => { setActiveTab('profile'); setShowProfileForm(true); }} className="rounded-lg p-2 text-slate-400 hover:text-white hover:bg-white/10 transition">
               <User className="h-4 w-4" />
               Perfil Empresa
             </button>
@@ -347,7 +347,7 @@ export function VirtualAgentDialog({
             <span className="hidden sm:inline">Ver Publicaciones</span>
             <span className="sm:inline">Publicaciones ({posts.length})</span>
           </button>
-          <button onClick={() => setActiveTab('profile')} className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition ${activeTab === 'profile' ? 'bg-[#00d4ff]/10 text-[#00d4ff] border border-[#00d4ff]/20' : 'text-slate-400 hover:text-white hover:bg-white/5'}`}>
+          <button onClick={() => { setActiveTab('profile'); setShowProfileForm(true); }} className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition ${activeTab === 'profile' ? 'bg-[#00d4ff]/10 text-[#00d4ff] border border-[#00d4ff]/20' : 'text-slate-400 hover:text-white hover:bg-white/5'}`}>
             <User className="h-4 w-4" />
             <span className="hidden sm:inline">Perfil Empresa</span>
             <span className="sm:inline">Perfil</span>
