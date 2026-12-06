@@ -87,10 +87,10 @@ export function CampaignGeneratorDialog({
         throw new Error(data?.error || 'No se pudo generar la campaña.');
       }
 
-      setSuccess(`✅ Campaña "${data.campaign?.name}" creada con presupuesto de $${budget}`);
+      setSuccess(`✅ Campaña "${data.campaign?.name}" creada con presupuesto de $${budget}. Ahora genera el plan en Agente IA: usará el objetivo, el presupuesto y las fechas de esta campaña.`);
       setTimeout(() => {
         onClose();
-      }, 2000);
+      }, 3500);
     } catch (e: any) {
       setError(e.message || 'Error inesperado');
     } finally {

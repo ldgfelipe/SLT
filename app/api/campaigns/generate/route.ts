@@ -34,6 +34,26 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'El nombre de la campaña es requerido.' }, { status: 400 });
   }
 
+  const parsedBudget = parseFloat(budget);
+  if (!Number.isFinite(parsedBudget) || parsedBudget <= 0) {
+    return NextResponse.json({ error: 'El presupuesto debe ser mayor a 0.' }, { status: 400 });
+  }
+
+  const startDateCheck = new Date(start_date);
+  const endDateCheck = new Date(end_date);
+  if (
+    !start_date ||
+    !end_date ||
+    isNaN(startDateCheck.getTime()) ||
+    isNaN(endDateCheck.getTime()) ||
+    endDateCheck < startDateCheck
+  ) {
+    return NextResponse.json(
+      { error: 'Las fechas de la campaña no son válidas.' },
+      { status: 400 }
+    );
+  }
+
   const supabase = getSupabaseAdmin();
 
   try {
@@ -63,7 +83,7 @@ export async function POST(request: NextRequest) {
       objective: objective || 'REACH',
       provider: 'meta',
       external_campaign_id: null,
-      budget: parseFloat(budget) || 1000,
+      budget: parsedBudget,
       spend: 0,
       impressions: 0,
       clicks: 0,
@@ -87,18 +107,22 @@ export async function POST(request: NextRequest) {
       throw error;
     }
 
-    // Si hay un análisis, guardamos referencia en metadata
-    if (analysis) {
-      await supabase
-        .from('campaigns')
-        .update({
-          metadata: {
-            source_analysis_id: analysis.id,
-            key_insights: analysis.key_messages?.slice(0, 3),
-          },
-        })
-        .eq('id', campaign.id);
-    }
+    // Referencia al análisis y ciclo en metadata, best-effort: la migración
+    // del repo no crea campaigns.metadata, así que si la columna no existe
+    // en la base real el update falla en silencio y no rompe la creación.
+    // Objetivo, presupuesto y fechas sí viven en columnas de campaigns y
+    // son los que lee el asistente de IA al generar el plan.
+    await supabase
+      .from('campaigns')
+      .update({
+        metadata: {
+          cycle: cycle || null,
+          source_analysis_id: analysis?.id || null,
+          key_insights:
+            analysis?.analysis_data?.key_messages?.slice(0, 3) || null,
+        },
+      })
+      .eq('id', campaign.id);
 
     return NextResponse.json({
       success: true,

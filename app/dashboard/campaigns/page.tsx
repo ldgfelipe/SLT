@@ -18,7 +18,7 @@ import {
   type CampaignTableRow,
 } from '@/components/growth/CampaignsTable';
 import type { Campaign, Client } from '@/types/database';
-import { CampaignGeneratorDialog } from '@/components/growth/CampaignGeneratorDialog';
+import { CampaignGeneratorLauncher } from '@/components/growth/CampaignGeneratorLauncher';
 
 export const instant = false;
 
@@ -39,6 +39,17 @@ export default async function CampaignsPage() {
   let clients: Client[] = [];
   let activeClientId = '';
   let campaigns: CampaignTableRow[] = [];
+  let existingAnalyses: Array<{
+    id: string;
+    business_name: string;
+    category: string;
+    target_audience: string;
+    competitors: string[];
+    key_messages: string[];
+    insights: string[];
+    created_at: string;
+  }> = [];
+  let activeClientName = '';
   let hasMetaAccount = false;
   let totalVisits = 0;
 
@@ -71,8 +82,14 @@ export default async function CampaignsPage() {
       const currentClient =
         clients.find((client) => client.id === activeClientId) || clients[0];
 
-      const [{ data: campaignsData }, { data: metaAccount }, { data: sites }] =
-        await Promise.all([
+      activeClientName = currentClient?.name || '';
+
+      const [
+        { data: campaignsData },
+        { data: metaAccount },
+        { data: sites },
+        { data: analysesData },
+      ] = await Promise.all([
           supabase
             .from('campaigns')
             .select('*')
@@ -91,7 +108,32 @@ export default async function CampaignsPage() {
             .from('tracking_sites')
             .select('id')
             .eq('client_id', activeClientId),
+          supabase
+            .from('business_analyses')
+            .select(
+              'id, business_name, category, target_audience, competitors, analysis_data, created_at'
+            )
+            .eq('client_id', activeClientId)
+            .order('created_at', { ascending: false })
+            .limit(10),
         ]);
+
+      existingAnalyses = (analysesData || []).map((analysis: any) => ({
+        id: analysis.id,
+        business_name: analysis.business_name || '',
+        category: analysis.category || '',
+        target_audience: analysis.target_audience || '',
+        competitors: Array.isArray(analysis.competitors)
+          ? analysis.competitors
+          : [],
+        key_messages: Array.isArray(analysis.analysis_data?.key_messages)
+          ? analysis.analysis_data.key_messages
+          : [],
+        insights: Array.isArray(analysis.analysis_data?.insights)
+          ? analysis.analysis_data.insights
+          : [],
+        created_at: analysis.created_at,
+      }));
 
       hasMetaAccount = Boolean(metaAccount);
 
@@ -176,7 +218,14 @@ export default async function CampaignsPage() {
           </div>
 
           {activeClientId && (
-            <CampaignsSyncButton clientId={activeClientId} />
+            <div className="flex flex-wrap items-center gap-2">
+              <CampaignGeneratorLauncher
+                clientId={activeClientId}
+                clientName={activeClientName}
+                existingAnalyses={existingAnalyses}
+              />
+              <CampaignsSyncButton clientId={activeClientId} />
+            </div>
           )}
         </div>
 

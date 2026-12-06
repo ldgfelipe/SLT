@@ -613,9 +613,43 @@ async function generateContentPlan(
   context: { analysis?: any; profile?: any }
 ) {
   const totalPosts = (data.duration_weeks || 1) * (data.posts_per_week || 3);
-  const totalDays = (data.duration_weeks || 1) * 7;
+  // Configuración de campaña (Paso 5): si el cliente tiene una campaña
+  // vigente creada desde Campañas, su objetivo, presupuesto y fechas
+  // alimentan el plan y acotan el rango de fechas de las propuestas.
+  const campaign = data.campaign || null;
+  let totalDays = (data.duration_weeks || 1) * 7;
   const startDate = new Date();
   startDate.setDate(startDate.getDate() + 1); // el plan empieza mañana
+  startDate.setHours(12, 0, 0, 0);
+  if (campaign?.starts_at) {
+    const campaignStart = new Date(campaign.starts_at);
+    if (!isNaN(campaignStart.getTime()) && campaignStart > startDate) {
+      startDate.setTime(campaignStart.getTime());
+      startDate.setHours(12, 0, 0, 0);
+    }
+  }
+  if (campaign?.ends_at) {
+    const campaignEnd = new Date(campaign.ends_at);
+    if (!isNaN(campaignEnd.getTime()) && campaignEnd >= startDate) {
+      const campaignDays =
+        Math.ceil((campaignEnd.getTime() - startDate.getTime()) / 86400000) + 1;
+      totalDays = Math.max(1, Math.min(totalDays, campaignDays));
+    }
+  }
+  const campaignBlock = campaign
+    ? [
+        campaign.name ? `Campaña: ${campaign.name}` : '',
+        campaign.objective ? `Objetivo de campaña: ${campaign.objective}` : '',
+        campaign.budget ? `Presupuesto de campaña: $${campaign.budget}` : '',
+        campaign.starts_at && campaign.ends_at
+          ? `Fechas de campaña: ${String(campaign.starts_at).slice(0, 10)} a ${String(campaign.ends_at).slice(0, 10)}`
+          : '',
+        campaign.cycle ? `Ciclo de campaña: ${campaign.cycle}` : '',
+        'Cada propuesta debe servir al objetivo de esta campaña y caber en su presupuesto y fechas.',
+      ]
+        .filter(Boolean)
+        .join('\n')
+    : '';
   const businessName = data.business_name || 'Negocio';
   const analysisData = context.analysis?.analysis_data || context.analysis || null;
   const competitorAnalysisBlock = formatCompetitorAnalysis(analysisData);
@@ -638,7 +672,7 @@ Competidores: ${(data.competitors || []).join(', ') || 'Ninguno'}
 Tono de comunicación: ${data.tone || 'Profesional'}
 ${analysisData?.key_messages ? `Mensajes clave del análisis: ${analysisData.key_messages.join(' | ')}` : ''}
 ${analysisData?.insights ? `Insights del análisis: ${analysisData.insights.join(' | ')}` : ''}
-${competitorAnalysisBlock ? `Análisis de competencia (cada propuesta debe nacer de aquí o de la diferenciación):\n${competitorAnalysisBlock}` : ''}`, 
+${competitorAnalysisBlock ? `Análisis de competencia (cada propuesta debe nacer de aquí o de la diferenciación):\n${competitorAnalysisBlock}` : ''}${campaignBlock ? `\n${campaignBlock}` : ''}`, 
     },
   ]);
 
@@ -688,6 +722,17 @@ ${competitorAnalysisBlock ? `Análisis de competencia (cada propuesta debe nacer
       total_posts: posts.length,
       posts_per_week: data.posts_per_week,
       platforms: data.platforms,
+      campaign: campaign
+        ? {
+            id: campaign.id || null,
+            name: campaign.name || null,
+            objective: campaign.objective || null,
+            budget: campaign.budget ?? null,
+            starts_at: campaign.starts_at || null,
+            ends_at: campaign.ends_at || null,
+            cycle: campaign.cycle || null,
+          }
+        : null,
       posts,
     },
     suggestions: Array.isArray(result.suggestions) && result.suggestions.length > 0
@@ -918,6 +963,45 @@ export async function POST(request: NextRequest) {
         // El plan se genera con IA desde el perfil guardado y el análisis
         // más reciente del cliente (no con la plantilla local).
         const planCtx = await loadBusinessContext(supabase, clientId);
+
+        // Paso 5: la campaña vigente creada desde Campañas (sin ID externo
+        // de Meta) alimenta el plan con objetivo, presupuesto y fechas.
+        // Si el payload trae campaign_id, se usa esa campaña del cliente.
+        let campaignContext: any = null;
+        if (clientId) {
+          const requestedCampaignId =
+            typeof (payload as any)?.campaign_id === 'string'
+              ? (payload as any).campaign_id
+              : null;
+          let campaignQuery = supabase
+            .from('campaigns')
+            .select('*')
+            .eq('client_id', clientId);
+          campaignQuery = requestedCampaignId
+            ? campaignQuery.eq('id', requestedCampaignId)
+            : campaignQuery.is('external_campaign_id', null);
+          const { data: campaignRows } = await campaignQuery
+            .order('created_at', { ascending: false })
+            .limit(5);
+          const today = new Date();
+          today.setHours(0, 0, 0, 0);
+          const vigente = (campaignRows || []).find((row: any) => {
+            if (!row?.ends_at) return true;
+            const end = new Date(row.ends_at);
+            return !isNaN(end.getTime()) && end >= today;
+          });
+          if (vigente) {
+            campaignContext = {
+              id: vigente.id,
+              name: vigente.name,
+              objective: vigente.objective,
+              budget: vigente.budget,
+              starts_at: vigente.starts_at,
+              ends_at: vigente.ends_at,
+              cycle: vigente.metadata?.cycle || null,
+            };
+          }
+        }
         const planSaved = planCtx.profile;
         let planData;
         try {
@@ -933,6 +1017,7 @@ export async function POST(request: NextRequest) {
                 : planSaved?.competidores || [],
               brand_colors: toTextArray(brand_colors),
               tone: tone || planSaved?.tono_marca || 'Profesional',
+              campaign: campaignContext,
             },
             config,
             { analysis: planCtx.latestAnalysis, profile: planSaved }
