@@ -283,7 +283,10 @@ export function VirtualAgentDialog({
   };
 
   const handleSaveToCalendar = async () => {
-    if (!generatedPlan || posts.length === 0) return;
+    if (!generatedPlan || posts.length === 0) {
+      alert('No hay publicaciones para guardar en el calendario. Genera el plan de nuevo y verifica que las publicaciones aparezcan en la lista.');
+      return;
+    }
     setSaving(true);
     try {
       const response = await fetch('/api/ai-agent', {
@@ -308,7 +311,12 @@ export function VirtualAgentDialog({
           await generateImages();
         }
         setActiveTab('images');
-        alert('Publicaciones guardadas en el calendario');
+        if (typeof data.saved === 'number' && data.saved < posts.length) {
+          const detail = (data.errors || []).map((e: any) => `${e.titulo}: ${e.error}`).join(' | ');
+          alert(`Se guardaron ${data.saved} de ${posts.length} publicaciones en el calendario.${detail ? ' No se pudieron guardar: ' + detail : ''}`);
+        } else {
+          alert('Publicaciones guardadas en el calendario');
+        }
       } else {
         alert(data.error || 'Error al guardar en el calendario');
       }
@@ -317,13 +325,18 @@ export function VirtualAgentDialog({
   };
 
   const schedulePosts = (plan: any) => {
-    const newPosts = plan.plan?.posts 
-      ? plan.plan.posts.map((p: any, index: number) => ({
-          ...p,
-          platform: planForm.platforms[0] || 'instagram',
-        }))
-      : [];
+    // La API devuelve la fila de content_plans: los posts viven en
+    // plan.plan_data.plan.posts. plan.plan.posts se mantiene como respaldo
+    // por si la API cambiara de formato. Antes se leía solo plan.plan.posts,
+    // que es undefined en la fila, así que la lista quedaba vacía y el botón
+    // "Guardar en calendario" nunca aparecía.
+    const sourcePosts = plan?.plan_data?.plan?.posts || plan?.plan?.posts || [];
+    const newPosts = sourcePosts.map((p: any, index: number) => ({
+      ...p,
+      platform: planForm.platforms[0] || 'instagram',
+    }));
     setPosts(newPosts);
+    return newPosts;
   };
 
   if (!open) return null;

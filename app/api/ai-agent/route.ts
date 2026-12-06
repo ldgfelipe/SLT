@@ -1055,12 +1055,17 @@ export async function POST(request: NextRequest) {
         }
 
         const savedPosts: any[] = [];
+        const errors: Array<{ index: number; titulo: string; error: string }> = [];
 
-        for (const post of posts) {
-          const postDate = post.fecha_posteo || new Date(Date.now() + Math.random() * 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+        for (let index = 0; index < posts.length; index++) {
+          const post = posts[index];
+          // La fecha puede venir como fecha_posteo (la genera el plan) o date.
+          // Antes, si faltaba fecha_posteo, se usaba una fecha aleatoria dentro
+          // de 7 días; ahora se usa mañana como fecha predecible.
+          const postDate = post.fecha_posteo || post.date || new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().split('T')[0];
           const postTime = post.hora_sugerida || '10:00';
 
-          const { data: savedPost } = await supabase
+          const { data: savedPost, error: insertError } = await supabase
             .from('posts')
             .insert({
               client_id: clientId,
@@ -1076,10 +1081,22 @@ export async function POST(request: NextRequest) {
             .select()
             .single();
 
-          if (savedPost) savedPosts.push(savedPost);
+          if (insertError || !savedPost) {
+            errors.push({
+              index,
+              titulo: post.titulo || `Publicación ${index + 1}`,
+              error: insertError?.message || 'No se pudo guardar la publicación.',
+            });
+            continue;
+          }
+          savedPosts.push(savedPost);
         }
 
-        return NextResponse.json({ saved: savedPosts.length, posts: savedPosts }, { status: 201 });
+        if (savedPosts.length === 0) {
+          return NextResponse.json({ error: 'No se pudo guardar ninguna publicación en el calendario.', errors }, { status: 500 });
+        }
+
+        return NextResponse.json({ saved: savedPosts.length, total: posts.length, posts: savedPosts, errors }, { status: 201 });
       }
 
       default:
