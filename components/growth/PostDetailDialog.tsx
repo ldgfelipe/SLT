@@ -58,7 +58,7 @@ export function PostDetailDialog({
   onChanged,
 }: PostDetailDialogProps) {
   const fileRef = useRef<HTMLInputElement>(null);
-  const [busy, setBusy] = useState<'publish' | 'upload' | 'delete' | null>(null);
+  const [busy, setBusy] = useState<'publish' | 'upload' | 'delete' | 'approve' | null>(null);
   const [error, setError] = useState('');
   const [results, setResults] = useState<ProviderResult[] | null>(null);
 
@@ -87,6 +87,32 @@ export function PostDetailDialog({
       onChanged();
     } catch (publishError: any) {
       setError(publishError?.message || 'No se pudo publicar.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  // Capa C: aprobar un borrador y programarlo. PATCH /api/posts/[id] con
+  // status 'queued' (la API exige fecha programada para encolar; los
+  // borradores del asistente siempre la tienen). El cron solo publica los
+  // 'queued', así que un borrador nunca se publica solo.
+  const approveAndSchedule = async () => {
+    setBusy('approve');
+    setError('');
+
+    try {
+      const response = await fetch(`/api/posts/${post.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'queued' }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data?.error || 'No se pudo aprobar la publicación.');
+      }
+      onChanged();
+    } catch (approveError: any) {
+      setError(approveError?.message || 'No se pudo aprobar la publicación.');
     } finally {
       setBusy(null);
     }
@@ -321,6 +347,21 @@ export function PostDetailDialog({
               )}
               Eliminar
             </button>
+
+            {post.status === 'draft' && (
+              <button
+                onClick={approveAndSchedule}
+                disabled={busy !== null}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-emerald-400 disabled:opacity-60"
+              >
+                {busy === 'approve' ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                )}
+                Aprobar y programar
+              </button>
+            )}
 
             <button
               onClick={publishNow}

@@ -29,6 +29,15 @@ interface BusinessForm {
   tone: string;
 }
 
+// Capa A1: mini-ficha por competidor — nombre/@ o URL, red(es) y una frase de
+// "qué hace bien", escritas por el usuario. No hay búsqueda web (Capa A2).
+interface CompetitorProfile {
+  name: string;
+  handle: string;
+  platforms: string;
+  notes: string;
+}
+
 interface PlanForm {
   name: string;
   duration_weeks: number;
@@ -105,6 +114,27 @@ export function VirtualAgentDialog({
 
   const [openaiApiKey, setOpenaiApiKey] = useState('');
 
+  // Capa A1: fichas de competencia del análisis en curso.
+  const [competitorProfiles, setCompetitorProfiles] = useState<CompetitorProfile[]>([]);
+
+  // Nombres de competidores derivados de las fichas (o del campo de texto si
+  // no hay fichas): es lo que se manda como `competitors` a la API.
+  const competitorNames = (): string[] => {
+    const fromProfiles = competitorProfiles
+      .map((c) => c.name.trim())
+      .filter(Boolean);
+    if (fromProfiles.length > 0) return fromProfiles;
+    return businessForm.competitors.split(',').map((c) => c.trim()).filter(Boolean);
+  };
+
+  const updateCompetitorProfiles = (next: CompetitorProfile[]) => {
+    setCompetitorProfiles(next);
+    setBusinessForm((prev) => ({
+      ...prev,
+      competitors: next.map((c) => c.name.trim()).filter(Boolean).join(', '),
+    }));
+  };
+
   useEffect(() => {
     if (open) {
       loadLatestAnalysis();
@@ -158,15 +188,21 @@ export function VirtualAgentDialog({
       const data = await response.json();
       if (data?.profile || data?.business_name) {
         const p = data.profile || {};
+        const savedNames: string[] = Array.isArray(p.competidores) ? p.competidores : [];
         setBusinessForm({
           business_name: data.business_name || '',
           category: p.sector || '',
           description: p.propuesta_de_valor || '',
           target_audience: p.publico_objetivo || '',
-          competitors: Array.isArray(p.competidores) ? p.competidores.join(', ') : '',
+          competitors: savedNames.join(', '),
           brand_colors: '#0a1931, #00d4ff',
           tone: p.tono_marca || 'Profesional',
         });
+        // Las fichas se precargan solo con el nombre guardado; el usuario
+        // completa redes y "qué hace bien" antes de analizar.
+        setCompetitorProfiles(
+          savedNames.map((n: string) => ({ name: n, handle: '', platforms: '', notes: '' }))
+        );
       }
     } catch (e) { /* sin perfil guardado, el análisis lo indicará */ }
   };
@@ -181,7 +217,8 @@ export function VirtualAgentDialog({
         body: JSON.stringify({
           action: 'analyze_business',
           ...businessForm,
-          competitors: businessForm.competitors.split(',').map(c => c.trim()).filter(Boolean),
+          competitors: competitorNames(),
+          competitor_profiles: competitorProfiles.filter((c) => c.name.trim() || c.handle.trim()),
           brand_colors: businessForm.brand_colors.split(',').map(c => c.trim()).filter(Boolean)
         })
       });
@@ -189,6 +226,7 @@ export function VirtualAgentDialog({
       if (response.ok) {
         setSavedAnalysis(data.analysis);
         setBusinessForm({ business_name: '', category: '', description: '', target_audience: '', competitors: '', brand_colors: '#0a1931, #00d4ff', tone: 'Profesional' });
+        setCompetitorProfiles([]);
         setActiveTab('plans');
       } else {
         alert(data.error || 'Error al analizar el negocio');
@@ -287,6 +325,13 @@ export function VirtualAgentDialog({
       alert('No hay publicaciones para guardar en el calendario. Genera el plan de nuevo y verifica que las publicaciones aparezcan en la lista.');
       return;
     }
+    // Capa C: solo las propuestas aprobadas van al calendario. Las demás se
+    // quedan en el plan como borrador.
+    const approved = posts.filter((p) => p.approved);
+    if (approved.length === 0) {
+      alert('No hay publicaciones aprobadas. Marca al menos una propuesta con "Aprobar" antes de guardar en el calendario.');
+      return;
+    }
     setSaving(true);
     try {
       const response = await fetch('/api/ai-agent', {
@@ -300,22 +345,24 @@ export function VirtualAgentDialog({
             platforms: planForm.platforms,
             posts_per_week: planForm.posts_per_week,
           },
-          posts
+          posts: approved
         })
       });
-      
+
       const data = await response.json();
-      
+
       if (response.ok) {
         if (openaiApiKey) {
           await generateImages();
         }
         setActiveTab('images');
-        if (typeof data.saved === 'number' && data.saved < posts.length) {
+        // Las aprobadas llegan al calendario como BORRADORES: hay que
+        // aprobarlas desde el calendario para que se programen.
+        if (typeof data.saved === 'number' && data.saved < approved.length) {
           const detail = (data.errors || []).map((e: any) => `${e.titulo}: ${e.error}`).join(' | ');
-          alert(`Se guardaron ${data.saved} de ${posts.length} publicaciones en el calendario.${detail ? ' No se pudieron guardar: ' + detail : ''}`);
+          alert(`Se guardaron ${data.saved} de ${approved.length} publicaciones aprobadas como borradores en el calendario. Apruébalas desde el calendario para programarlas.${detail ? ' No se pudieron guardar: ' + detail : ''}`);
         } else {
-          alert('Publicaciones guardadas en el calendario');
+          alert(`Publicaciones guardadas como borradores en el calendario (${data.saved ?? approved.length} de ${approved.length} aprobadas). Apruébalas desde el calendario para programarlas.`);
         }
       } else {
         alert(data.error || 'Error al guardar en el calendario');
@@ -331,13 +378,25 @@ export function VirtualAgentDialog({
     // que es undefined en la fila, así que la lista quedaba vacía y el botón
     // "Guardar en calendario" nunca aparecía.
     const sourcePosts = plan?.plan_data?.plan?.posts || plan?.plan?.posts || [];
+    // Capa C: las propuestas nacen SIN aprobar (approved:false). Solo las
+    // aprobadas se guardan en el calendario, como borradores.
     const newPosts = sourcePosts.map((p: any, index: number) => ({
       ...p,
       platform: planForm.platforms[0] || 'instagram',
+      approved: false,
     }));
     setPosts(newPosts);
     return newPosts;
   };
+
+  // Capa C: helpers de aprobación (estado local del diálogo).
+  const approvedPosts = posts.filter((p) => p.approved);
+  const setPostApproved = (idx: number, value: boolean) =>
+    setPosts((prev) => prev.map((p, i) => (i === idx ? { ...p, approved: value } : p)));
+  const approveAll = (value: boolean) =>
+    setPosts((prev) => prev.map((p) => ({ ...p, approved: value })));
+  const updatePost = (idx: number, patch: Record<string, any>) =>
+    setPosts((prev) => prev.map((p, i) => (i === idx ? { ...p, ...patch } : p)));
 
   if (!open) return null;
 
@@ -428,8 +487,24 @@ export function VirtualAgentDialog({
                   <input type="text" value={businessForm.target_audience} onChange={(e) => setBusinessForm({...businessForm, target_audience: e.target.value})} placeholder="Ej: Mujeres 25-40 años en CDMX" className="w-full rounded-xl border border-white/10 bg-[#0c1f3d] px-3 py-2 text-sm text-white placeholder:text-slate-500" disabled={saving} />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold uppercase text-slate-400 mb-1">Competidores</label>
-                  <input type="text" value={businessForm.competitors} onChange={(e) => setBusinessForm({...businessForm, competitors: e.target.value})} placeholder="Ej: Competidor1, Competidor2" className="w-full rounded-xl border border-white/10 bg-[#0c1f3d] px-3 py-2 text-sm text-white placeholder:text-slate-500" disabled={saving} />
+                  <label className="block text-xs font-semibold uppercase text-slate-400 mb-1">Competidores — mini-ficha por competidor</label>
+                  <p className="text-xs text-slate-500 mb-2">Por cada competidor: nombre o @/URL, en qué redes está y una frase de qué hace bien. El análisis usará estos datos para proponerte cómo diferenciarte.</p>
+                  {competitorProfiles.map((cp, i) => (
+                    <div key={i} className="rounded-xl border border-white/10 bg-[#0c1f3d] p-3 mb-2 space-y-2">
+                      <div className="flex gap-2">
+                        <input type="text" value={cp.name} onChange={(e) => updateCompetitorProfiles(competitorProfiles.map((c, j) => j === i ? { ...c, name: e.target.value } : c))} placeholder="Nombre del competidor" className="flex-1 min-w-0 rounded-lg border border-white/10 bg-[#0a1931] px-2.5 py-1.5 text-sm text-white placeholder:text-slate-500" disabled={saving} />
+                        <input type="text" value={cp.handle} onChange={(e) => updateCompetitorProfiles(competitorProfiles.map((c, j) => j === i ? { ...c, handle: e.target.value } : c))} placeholder="@usuario o URL" className="flex-1 min-w-0 rounded-lg border border-white/10 bg-[#0a1931] px-2.5 py-1.5 text-sm text-white placeholder:text-slate-500" disabled={saving} />
+                        <button type="button" onClick={() => updateCompetitorProfiles(competitorProfiles.filter((_, j) => j !== i))} disabled={saving} className="rounded-lg px-2 text-slate-400 hover:text-rose-300 hover:bg-white/5" aria-label="Quitar competidor">
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+                      <input type="text" value={cp.platforms} onChange={(e) => updateCompetitorProfiles(competitorProfiles.map((c, j) => j === i ? { ...c, platforms: e.target.value } : c))} placeholder="Redes: ej. instagram, tiktok" className="w-full rounded-lg border border-white/10 bg-[#0a1931] px-2.5 py-1.5 text-sm text-white placeholder:text-slate-500" disabled={saving} />
+                      <input type="text" value={cp.notes} onChange={(e) => updateCompetitorProfiles(competitorProfiles.map((c, j) => j === i ? { ...c, notes: e.target.value } : c))} placeholder="Qué hace bien: ej. publica reels diarios con ofertas" className="w-full rounded-lg border border-white/10 bg-[#0a1931] px-2.5 py-1.5 text-sm text-white placeholder:text-slate-500" disabled={saving} />
+                    </div>
+                  ))}
+                  <button type="button" onClick={() => updateCompetitorProfiles([...competitorProfiles, { name: '', handle: '', platforms: '', notes: '' }])} disabled={saving} className="rounded-lg border border-dashed border-white/20 px-3 py-1.5 text-xs font-medium text-cyan-300 hover:bg-white/5 disabled:opacity-60">
+                    + Agregar competidor
+                  </button>
                 </div>
                 <div>
                   <label className="block text-xs font-semibold uppercase text-slate-400 mb-1">Colores de marca</label>
@@ -494,19 +569,25 @@ export function VirtualAgentDialog({
           {activeTab === 'images' && posts.length > 0 && (
             <div className="space-y-6">
               <h3 className="text-lg font-semibold text-white mb-2">Publicaciones Generadas</h3>
-              <p className="text-sm text-slate-400 mb-4">{posts.length} publicaciones listas para el calendario</p>
-              
+              <p className="text-sm text-slate-400 mb-4">{posts.length} propuestas — {approvedPosts.length} de {posts.length} aprobadas. Solo las aprobadas se guardan en el calendario, como borradores.</p>
+
               <div className="rounded-lg bg-cyan-500/10 border border-cyan-500/20 p-4 mb-4">
                 <p className="text-sm text-cyan-200"><strong className="text-cyan-300">Insight IA:</strong> Al crear cada publicación en el calendario, el sistema te recomendará el tipo de medio adecuado según el platform y contenido. Puedes elegir: Imagen, Carrusel o Video.</p>
               </div>
 
-              <div className="flex gap-3 mb-4">
-                <button onClick={handleSaveToCalendar} disabled={saving} className="inline-flex items-center gap-2 rounded-lg bg-cyan-500 px-4 py-2 text-sm font-medium text-white transition hover:bg-cyan-400">
+              <div className="flex flex-wrap items-center gap-3 mb-4">
+                <button onClick={handleSaveToCalendar} disabled={saving || approvedPosts.length === 0} className="inline-flex items-center gap-2 rounded-lg bg-cyan-500 px-4 py-2 text-sm font-medium text-white transition hover:bg-cyan-400 disabled:opacity-50">
                   {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Calendar className="h-4 w-4" />}
-                  Guardar en calendario
+                  Guardar aprobadas en calendario ({approvedPosts.length})
+                </button>
+                <button type="button" onClick={() => approveAll(true)} disabled={saving} className="rounded-lg border border-emerald-500/40 px-3 py-2 text-xs font-medium text-emerald-300 hover:bg-emerald-500/10 disabled:opacity-50">
+                  Aprobar todas
+                </button>
+                <button type="button" onClick={() => approveAll(false)} disabled={saving} className="rounded-lg border border-white/15 px-3 py-2 text-xs font-medium text-slate-300 hover:bg-white/5 disabled:opacity-50">
+                  Rechazar todas
                 </button>
               </div>
-              
+
               <div className="space-y-4 max-h-96 overflow-y-auto">
                 {posts.map((post, idx) => {
                   const platform = planForm.platforms[0] || 'instagram';
@@ -518,17 +599,32 @@ export function VirtualAgentDialog({
                     threads: '🖼️ Imagen - Rápido y visual para engagement',
                     x: '🖼️ Imagen con texto - Claro y conciso para Twitter'
                   };
-                  
+
                   return (
-                    <div key={idx} className="rounded-xl border border-white/10 bg-[#0c1f3d] p-4">
+                    <div key={idx} className={`rounded-xl border p-4 ${post.approved ? 'border-emerald-500/50 bg-[#0c2b23]' : 'border-white/10 bg-[#0c1f3d]'}`}>
                       <div className="flex items-start gap-3">
-                        <div className="flex-1">
+                        <label className="flex items-center gap-2 pt-0.5 cursor-pointer shrink-0">
+                          <input type="checkbox" checked={!!post.approved} onChange={(e) => setPostApproved(idx, e.target.checked)} disabled={saving} className="h-4 w-4 rounded border-slate-600 accent-emerald-500" />
+                          <span className={`text-xs font-semibold ${post.approved ? 'text-emerald-300' : 'text-slate-400'}`}>Aprobar</span>
+                        </label>
+                        <div className="flex-1 min-w-0">
                           <h4 className="text-sm font-semibold text-white">{post.titulo}</h4>
-                          <p className="text-xs text-slate-400 mt-1 line-clamp-2">{post.descripcion}</p>
-                          <div className="flex items-center gap-2 mt-2 text-xs text-slate-500">
-                            <span>📅 {post.fecha_posteo || 'Fecha sugerida'}</span>
-                            <span>⏰ {post.hora_sugerida}</span>
+                          <textarea value={post.descripcion || ''} onChange={(e) => updatePost(idx, { descripcion: e.target.value })} rows={3} placeholder="Copy de la publicación (editable antes de aprobar)" className="mt-1 w-full rounded-lg border border-white/10 bg-[#0a1931] px-2.5 py-1.5 text-xs text-slate-200 placeholder:text-slate-500 resize-y" disabled={saving} />
+                          <div className="flex flex-wrap items-center gap-2 mt-2 text-xs text-slate-500">
+                            <label className="flex items-center gap-1">
+                              📅
+                              <input type="date" value={post.fecha_posteo || post.date || ''} onChange={(e) => updatePost(idx, { fecha_posteo: e.target.value, date: e.target.value })} disabled={saving} className="rounded-md border border-white/10 bg-[#0a1931] px-1.5 py-1 text-xs text-slate-200" />
+                            </label>
+                            <label className="flex items-center gap-1">
+                              ⏰
+                              <input type="time" value={post.hora_sugerida || '10:00'} onChange={(e) => updatePost(idx, { hora_sugerida: e.target.value })} disabled={saving} className="rounded-md border border-white/10 bg-[#0a1931] px-1.5 py-1 text-xs text-slate-200" />
+                            </label>
                           </div>
+                          {(post.angle || post.competitor_ref) && (
+                            <p className="mt-2 text-[11px] leading-relaxed text-amber-200/90">
+                              Enfoque: {post.angle || '—'}{post.competitor_ref ? ` · Responde a: ${post.competitor_ref}` : ''}
+                            </p>
+                          )}
                           <div className="mt-2 p-2 bg-slate-800/40 rounded-lg">
                             <p className="text-xs text-cyan-300 font-medium">Recomendación para {platform}:</p>
                             <p className="text-xs text-slate-300 mt-1">{recommendations[platform as keyof typeof recommendations] || recommendations.instagram}</p>
@@ -576,9 +672,9 @@ export function VirtualAgentDialog({
             </button>
           )}
           {activeTab === 'images' && posts.length > 0 && (
-            <button onClick={handleSaveToCalendar} disabled={saving} className="inline-flex items-center gap-2 rounded-lg bg-cyan-500 px-4 py-2 text-sm font-medium text-white transition hover:bg-cyan-400">
+            <button onClick={handleSaveToCalendar} disabled={saving || approvedPosts.length === 0} className="inline-flex items-center gap-2 rounded-lg bg-cyan-500 px-4 py-2 text-sm font-medium text-white transition hover:bg-cyan-400 disabled:opacity-50">
               {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Calendar className="h-4 w-4" />}
-              Guardar en calendario
+              Guardar aprobadas en calendario ({approvedPosts.length})
             </button>
           )}
         </div>

@@ -517,9 +517,49 @@ async function loadBusinessContext(supabase: any, clientId: string | null) {
   return { profile: profile || null, businessName, latestAnalysis: latestAnalysis || null };
 }
 
+// Mini-fichas de competencia (Capa A1): cada competidor trae nombre/@ o URL,
+// red(es) y una frase de "qué hace bien", escritas por el usuario en el
+// formulario de análisis. No hay búsqueda web ni scraping (eso es la Capa
+// A2, con coste): la IA trabaja con estos datos y debe marcar en su
+// respuesta qué es dato dado por el usuario y qué es inferencia suya.
+function formatCompetitorProfiles(profiles: any): string {
+  if (!Array.isArray(profiles) || profiles.length === 0) return '';
+  return profiles
+    .filter((p: any) => p && (p.name || p.handle))
+    .map((p: any) => {
+      const name = String(p.name || p.handle || '').trim();
+      const handle =
+        p.handle && String(p.handle).trim() && String(p.handle).trim() !== name
+          ? ` (${String(p.handle).trim()})`
+          : '';
+      const platforms = p.platforms ? ` — Redes: ${String(p.platforms).trim()}` : '';
+      const notes = p.notes ? ` — Qué hace bien: ${String(p.notes).trim()}` : '';
+      return `- ${name}${handle}${platforms}${notes}`;
+    })
+    .join('\n');
+}
+
+// Formatea el análisis de competencia guardado en analysis_data para
+// alimentar el prompt del plan: qué le funciona a cada competidor y qué
+// huecos deja, para que cada propuesta tenga un porqué (angle).
+function formatCompetitorAnalysis(analysisData: any): string {
+  const list = analysisData?.competitor_analysis;
+  if (!Array.isArray(list) || list.length === 0) return '';
+  const lines = list.map((c: any) => {
+    const works = Array.isArray(c.what_works) ? c.what_works.join('; ') : '';
+    const opps = Array.isArray(c.opportunities) ? c.opportunities.join('; ') : '';
+    return `- ${c.name || 'Competidor'}${c.handle ? ` (${c.handle})` : ''}${c.platforms?.length ? ` — Redes: ${c.platforms.join(', ')}` : ''}${works ? ` — Le funciona: ${works}` : ''}${opps ? ` — Huecos: ${opps}` : ''}`;
+  });
+  const diff = Array.isArray(analysisData?.differentiation)
+    ? analysisData.differentiation.join(' | ')
+    : '';
+  return `${lines.join('\n')}${diff ? `\nDiferenciación: ${diff}` : ''}`;
+}
+
 // Análisis de negocio con IA real (OpenRouter, con Groq como respaldo si se agota). Si la IA falla, lanza AIError
 // con un mensaje claro: nunca se devuelve una plantilla silenciosa.
 async function analyzeBusiness(data: any, config: any): Promise<any> {
+  const competitorBlock = formatCompetitorProfiles(data.competitor_profiles);
   const analysis = await callChatJSON(config, [
     {
       role: 'system',
@@ -528,13 +568,13 @@ async function analyzeBusiness(data: any, config: any): Promise<any> {
     },
     {
       role: 'user',
-      content: `Analiza el siguiente negocio y devuelve un JSON con: category, target_audience, competitors (array), brand_colors (array de hex), tone, key_messages (array de 3 mensajes clave específicos de este negocio, no genéricos), insights (array de 3 recomendaciones concretas y específicas para este negocio).
+      content: `Analiza el siguiente negocio y devuelve un JSON con: category, target_audience, competitors (array), brand_colors (array de hex), tone, key_messages (array de 3 mensajes clave específicos de este negocio, no genéricos), insights (array de 3 recomendaciones concretas y específicas para este negocio), competitor_analysis (array por competidor: name, handle, platforms (array), content_types (array), frequency, tone, what_works (array), opportunities (array)) y differentiation (array de 3 formas concretas de diferenciarse de la competencia).
 
 Nombre: ${data.business_name}
 Categoría: ${data.category || 'General'}
 Descripción: ${data.description || ''}
 Audiencia objetivo: ${data.target_audience || 'General'}
-Competidores: ${(data.competitors || []).join(', ') || 'Ninguno'}
+${competitorBlock ? `Competencia (datos dados por el usuario; en competitor_analysis marca qué es dato dado y qué es inferencia tuya):\n${competitorBlock}` : `Competidores: ${(data.competitors || []).join(', ') || 'Ninguno'}`}
 Colores de marca: ${(data.brand_colors || []).join(', ') || 'Ninguno'}
 Tono de comunicación: ${data.tone || 'Profesional'}`,
     },
@@ -552,6 +592,12 @@ Tono de comunicación: ${data.tone || 'Profesional'}`,
     tone: analysis.tone || data.tone || 'Profesional',
     key_messages: Array.isArray(analysis.key_messages) ? analysis.key_messages : [],
     insights: Array.isArray(analysis.insights) ? analysis.insights : [],
+    competitor_analysis: Array.isArray(analysis.competitor_analysis)
+      ? analysis.competitor_analysis
+      : [],
+    differentiation: Array.isArray(analysis.differentiation)
+      ? analysis.differentiation
+      : [],
   };
 }
 
@@ -572,6 +618,7 @@ async function generateContentPlan(
   startDate.setDate(startDate.getDate() + 1); // el plan empieza mañana
   const businessName = data.business_name || 'Negocio';
   const analysisData = context.analysis?.analysis_data || context.analysis || null;
+  const competitorAnalysisBlock = formatCompetitorAnalysis(analysisData);
 
   const result = await callChatJSON(config, [
     {
@@ -581,7 +628,7 @@ async function generateContentPlan(
     },
     {
       role: 'user',
-      content: `Genera un plan de contenido para este negocio. Devuelve un JSON con: posts (array de ${totalPosts} publicaciones) y suggestions (array de 3 consejos). Cada post debe tener: titulo, descripcion (copy listo para publicar, específico del negocio, en el tono indicado), hashtag, hora_sugerida (HH:MM), tipo (texto, imagen, video o carrusel) y plataforma (una de: ${data.platforms.join(', ')}). Reparte los posts a lo largo de ${data.duration_weeks} semana(s), ${data.posts_per_week} por semana. No incluyas fechas: las asigna el sistema.
+      content: `Genera un plan de contenido para este negocio. Devuelve un JSON con: posts (array de ${totalPosts} publicaciones) y suggestions (array de 3 consejos). Cada post debe tener: titulo, descripcion (copy listo para publicar, específico del negocio, en el tono indicado), hashtag, hora_sugerida (HH:MM), tipo (texto, imagen, video o carrusel), plataforma (una de: ${data.platforms.join(', ')}), angle (por qué existe este post: responder a lo que hace un competidor, diferenciarse en algo concreto o aprovechar un hueco que deja la competencia) y competitor_ref (nombre del competidor al que responde el post, o null si no responde a ninguno). Reparte los posts a lo largo de ${data.duration_weeks} semana(s), ${data.posts_per_week} por semana. No incluyas fechas: las asigna el sistema.
 
 Negocio: ${businessName}
 Categoría: ${data.category || 'General'}
@@ -590,7 +637,8 @@ Audiencia objetivo: ${data.target_audience || 'General'}
 Competidores: ${(data.competitors || []).join(', ') || 'Ninguno'}
 Tono de comunicación: ${data.tone || 'Profesional'}
 ${analysisData?.key_messages ? `Mensajes clave del análisis: ${analysisData.key_messages.join(' | ')}` : ''}
-${analysisData?.insights ? `Insights del análisis: ${analysisData.insights.join(' | ')}` : ''}`,
+${analysisData?.insights ? `Insights del análisis: ${analysisData.insights.join(' | ')}` : ''}
+${competitorAnalysisBlock ? `Análisis de competencia (cada propuesta debe nacer de aquí o de la diferenciación):\n${competitorAnalysisBlock}` : ''}`, 
     },
   ]);
 
@@ -626,6 +674,10 @@ ${analysisData?.insights ? `Insights del análisis: ${analysisData.insights.join
       hashtag: p.hashtag || '',
       hora_sugerida: p.hora_sugerida || '10:00',
       tipo,
+      // Capa A1: por qué existe el post y a qué competidor responde (null si
+      // a ninguno). Vive en plan_data; la tabla posts no tiene estas columnas.
+      angle: typeof p.angle === 'string' ? p.angle : '',
+      competitor_ref: typeof p.competitor_ref === 'string' ? p.competitor_ref : null,
     };
   });
 
@@ -754,6 +806,14 @@ export async function POST(request: NextRequest) {
           brand_colors?: string[] | string;
           tone?: string;
         };
+        // Capa A1: mini-fichas de competencia del formulario (nombre/@ o URL,
+        // redes y qué hace bien). Si vienen fichas y no viene lista de
+        // nombres, los nombres se derivan de las fichas.
+        const competitorProfiles = Array.isArray((payload as any).competitor_profiles)
+          ? (payload as any).competitor_profiles.filter(
+              (p: any) => p && (p.name || p.handle)
+            )
+          : [];
 
         // Completar con el perfil guardado del cliente: "Analizar negocio"
         // debe usar los datos que ya se tienen, aunque el diálogo no los mande.
@@ -767,7 +827,12 @@ export async function POST(request: NextRequest) {
         description = description || savedProfile?.propuesta_de_valor || undefined;
         target_audience = target_audience || savedProfile?.publico_objetivo || undefined;
         const competitorList = toTextArray(competitors);
-        competitors = competitorList.length > 0 ? competitorList : savedProfile?.competidores || [];
+        competitors =
+          competitorList.length > 0
+            ? competitorList
+            : competitorProfiles.length > 0
+              ? competitorProfiles.map((p: any) => p.name || p.handle).filter(Boolean)
+              : savedProfile?.competidores || [];
         brand_colors = toTextArray(brand_colors);
         tone = tone || savedProfile?.tono_marca || 'Profesional';
 
@@ -786,6 +851,7 @@ export async function POST(request: NextRequest) {
             description,
             target_audience,
             competitors,
+            competitor_profiles: competitorProfiles,
             brand_colors,
             tone
           }, config);
@@ -1049,16 +1115,25 @@ export async function POST(request: NextRequest) {
 
       case 'save_to_calendar': {
         const { plan, posts } = payload as { plan: any; posts: any[] };
-        
+
         if (!plan || !posts?.length) {
           return NextResponse.json({ error: 'plan y posts son requeridos.' }, { status: 400 });
         }
 
         const savedPosts: any[] = [];
         const errors: Array<{ index: number; titulo: string; error: string }> = [];
+        let skipped = 0;
 
         for (let index = 0; index < posts.length; index++) {
           const post = posts[index];
+          // Capa C (aprobación): solo se guardan las propuestas aprobadas en
+          // el diálogo. Un post con approved:false no se inserta: se queda
+          // como borrador en el plan y no cuenta como error. Sin la marca
+          // approved (llamadas antiguas) se trata como aprobado.
+          if (post.approved === false) {
+            skipped += 1;
+            continue;
+          }
           // La fecha puede venir como fecha_posteo (la genera el plan) o date.
           // Antes, si faltaba fecha_posteo, se usaba una fecha aleatoria dentro
           // de 7 días; ahora se usa mañana como fecha predecible.
@@ -1074,7 +1149,12 @@ export async function POST(request: NextRequest) {
               imagen_url: post.imagen_url || null,
               plataformas: plan.platforms || ['instagram'],
               scheduled_at: `${postDate}T${postTime}:00`,
-              status: 'queued',
+              // Las propuestas llegan como BORRADOR: nada se programa sin
+              // aprobación explícita. Pasan a 'queued' solo con "Aprobar y
+              // programar" en el calendario (PATCH /api/posts/[id]); el cron
+              // solo publica los 'queued', así que un borrador nunca se
+              // publica solo.
+              status: 'draft',
               external_post_ids: {},
               attempts: 0
             })
@@ -1093,10 +1173,17 @@ export async function POST(request: NextRequest) {
         }
 
         if (savedPosts.length === 0) {
-          return NextResponse.json({ error: 'No se pudo guardar ninguna publicación en el calendario.', errors }, { status: 500 });
+          return NextResponse.json({
+            error:
+              skipped > 0 && errors.length === 0
+                ? 'Ninguna publicación aprobada para guardar en el calendario.'
+                : 'No se pudo guardar ninguna publicación en el calendario.',
+            errors,
+            skipped,
+          }, { status: skipped > 0 && errors.length === 0 ? 400 : 500 });
         }
 
-        return NextResponse.json({ saved: savedPosts.length, total: posts.length, posts: savedPosts, errors }, { status: 201 });
+        return NextResponse.json({ saved: savedPosts.length, total: posts.length, skipped, posts: savedPosts, errors }, { status: 201 });
       }
 
       default:
