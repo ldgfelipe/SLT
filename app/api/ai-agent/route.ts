@@ -5,6 +5,50 @@ import { canAccessClient } from '@/lib/growth/access';
 import type { SocialProvider } from '@/types/database';
 import { getSettings } from '@/lib/app/settings';
 
+// Modelos :free verificados hoy (2026-12-06) en el catálogo oficial de
+// OpenRouter (https://openrouter.ai/api/v1/models): precio $0, endpoint
+// /chat/completions y response_format (JSON). El catálogo rota cada pocas
+// semanas: si un modelo deja de existir, su llamada devuelve 404 y se pasa
+// al siguiente de la lista. Excluidos a propósito:
+// - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free (no soporta
+//   response_format, así que rechazaría el pedido de JSON).
+// - scaledown/toolcall:free (solo tool calls, no devuelve texto).
+// - ~recursive/flint-latest:free (alias de recursive/flint-v1.1:free).
+const FREE_MODEL_ROTATION: string[] = [
+  'google/gemma-4-31b-it:free',
+  'google/gemma-4-26b-a4b-it:free',
+  'baidu/ernie-5.5-flash-preview:free',
+  'nvidia/nemotron-3.5-lightning:free',
+  'nvidia/nemotron-3-ultra-550b-a55b:free',
+  'particle-ai/particle-1:free',
+  'recursive/flint-v1.1:free',
+  'liquid/lfm-3-1.7b:free',
+  'openrouter/free',
+];
+
+// Detecta si un error 429 de OpenRouter es el límite DIARIO de la cuenta
+// (50 peticiones/día con menos de $10 comprados; 1.000/día con $10 o más),
+// que es común a todos los modelos :free. En ese caso rotar no sirve:
+// ningún modelo gratis responderá hasta las 00:00 UTC. Un 429 sin estas
+// marcas es un límite por modelo o por proveedor (saturación) y sí admite
+// rotación. Es una heurística sobre el cuerpo del error: OpenRouter marca
+// el límite diario con free_model_daily_requests o con un mensaje de
+// "free models per day"; el 429 del proveedor trae error.metadata
+// .provider_code y no menciona el límite diario gratis.
+function isDailyFreeLimit(errorBody: unknown): boolean {
+  const text = JSON.stringify(errorBody ?? '').toLowerCase();
+  if (text.includes('free_model_daily_requests')) return true;
+  const mentionsFree = text.includes('free');
+  const mentionsDaily =
+    text.includes('per day') || text.includes('per-day') || text.includes('daily');
+  const mentionsLimit =
+    text.includes('limit') ||
+    text.includes('exceed') ||
+    text.includes('quota') ||
+    text.includes('reached');
+  return mentionsFree && mentionsDaily && mentionsLimit;
+}
+
 // Configuraciones por proveedor de IA.
 // OpenRouter es compatible con la API de OpenAI y tiene modelos :free a $0
 // (20 peticiones/min, 50/día gratis; 1.000/día con una compra única de $10).
@@ -32,7 +76,7 @@ const PROVIDERS_CONFIG = {
     baseUrl: 'https://openrouter.ai/api/v1/chat/completions',
     apiHeader: 'Authorization',
     apiValue: 'Bearer ',
-    models: ['google/gemma-4-31b-it:free', 'openrouter/free'],
+    models: FREE_MODEL_ROTATION,
     defaultModel: 'google/gemma-4-31b-it:free',
     fallbackModel: 'openrouter/free',
   },
@@ -98,8 +142,19 @@ function parseJsonContent(content: string): any {
 }
 
 // Una llamada de chat al proveedor configurado, con respuesta JSON.
-// Con OpenRouter reintenta una vez con el modelo de respaldo (openrouter/free)
-// si el modelo principal falla; 401/429/402 se reportan tal cual, sin reintento.
+// Con OpenRouter rota por los modelos gratis verificados
+// (FREE_MODEL_ROTATION): si IA_MODEL tiene un modelo concreto, se prueba
+// primero y luego el resto de la lista; si está vacío o es "auto", se usa
+// la lista tal cual. Ante 429/404/5xx, JSON inválido o timeout de un modelo,
+// se pasa al siguiente sin devolver error todavía; solo si todos fallan se
+// devuelve un AIError claro. El 429 del límite DIARIO de la cuenta se
+// detecta por el cuerpo del error (isDailyFreeLimit) o por los headers
+// X-RateLimit, y corta la rotación de inmediato, porque ningún modelo
+// gratis responderá hasta las 00:00 UTC.
+// NOTA: OpenRouter también acepta un campo `models` con fallbacks en el
+// body, pero no se usa aquí a propósito: con él los errores por modelo
+// quedan ocultos dentro de una sola respuesta y no se podría detectar el
+// límite diario ni registrar qué modelo falló y con qué status.
 async function callChatJSON(config: any, messages: any[]): Promise<any> {
   if (!config.apiKey) {
     throw new AIError(
@@ -109,11 +164,26 @@ async function callChatJSON(config: any, messages: any[]): Promise<any> {
   }
   const baseUrl =
     config.config?.baseUrl || PROVIDERS_CONFIG.openrouter.baseUrl;
-  const models = [config.model];
-  const fallback = config.config?.fallbackModel;
-  if (fallback && fallback !== config.model) models.push(fallback);
+  const isOpenRouter = config.provider === 'openrouter';
+
+  let models: string[];
+  if (isOpenRouter) {
+    const configured =
+      typeof config.model === 'string' ? config.model.trim() : '';
+    const ordered =
+      configured && configured !== 'auto'
+        ? [configured, ...FREE_MODEL_ROTATION]
+        : [...FREE_MODEL_ROTATION];
+    models = [...new Set(ordered)];
+  } else {
+    models = [config.model];
+    const fallback = config.config?.fallbackModel;
+    if (fallback && fallback !== config.model) models.push(fallback);
+  }
 
   let lastError: any = null;
+  let sawRateLimit = false;
+
   for (const model of models) {
     try {
       const response = await fetch(baseUrl, {
@@ -128,7 +198,7 @@ async function callChatJSON(config: any, messages: any[]): Promise<any> {
           messages,
           temperature: config.temperature ?? 0.7,
           max_tokens: config.maxTokens ?? 4000,
-          ...(config.provider === 'openrouter'
+          ...(isOpenRouter
             ? { response_format: { type: 'json_object' } }
             : {}),
         }),
@@ -137,26 +207,67 @@ async function callChatJSON(config: any, messages: any[]): Promise<any> {
 
       if (!response.ok) {
         const text = await response.text().catch(() => '');
+        let errorBody: any = null;
+        try {
+          errorBody = JSON.parse(text);
+        } catch {
+          // Cuerpo de error no-JSON.
+        }
+        const errMessage =
+          errorBody?.error?.message || text || `HTTP ${response.status}`;
+
         if (response.status === 401) {
           throw new AIError(
             'La llave de OpenRouter no es válida o caducó. Revisa IA_API_KEY en Configuración → Asistente de IA.',
             401
           );
         }
-        if (response.status === 429) {
-          throw new AIError(
-            'Se alcanzó el límite gratuito de OpenRouter (20 peticiones por minuto o 50 por día). Intenta de nuevo más tarde.',
-            429
-          );
-        }
         if (response.status === 402) {
           throw new AIError(
-            'OpenRouter requiere créditos para este modelo. Usa un modelo :free.',
+            'OpenRouter requiere créditos para este modelo o la cuenta tiene saldo negativo. Usa un modelo :free y revisa el saldo en openrouter.ai.',
             402
           );
         }
+        if (response.status === 429) {
+          sawRateLimit = true;
+          const resetMs = Number(
+            response.headers.get('x-ratelimit-reset') || 0
+          );
+          const remaining = response.headers.get('x-ratelimit-remaining');
+          // Límite diario: el reset está a más de 5 minutos (el límite por
+          // minuto se resetea en ~60 s). El cuerpo del error también lo marca.
+          const dailyByHeaders =
+            remaining === '0' && resetMs > Date.now() + 5 * 60 * 1000;
+          if (isDailyFreeLimit(errorBody ?? text) || dailyByHeaders) {
+            throw new AIError(
+              'Se agotó el límite diario gratis de OpenRouter (50 peticiones por día en la cuenta). Ningún modelo gratis responderá hasta las 00:00 UTC. Una compra única de $10 en OpenRouter lo sube a 1.000 peticiones por día.',
+              429
+            );
+          }
+          console.warn(
+            `[ai-agent] ${model} devolvió 429 (límite por modelo/proveedor); rotando al siguiente modelo gratis.`
+          );
+          lastError = new AIError(
+            `El modelo ${model} devolvió límite de peticiones (429).`,
+            429
+          );
+          continue;
+        }
+        if (response.status === 404 || response.status === 400) {
+          console.warn(
+            `[ai-agent] ${model} no disponible (${response.status}): ${String(errMessage).slice(0, 160)}; rotando al siguiente modelo gratis.`
+          );
+          lastError = new AIError(
+            `El modelo ${model} no está disponible (${response.status}).`,
+            503
+          );
+          continue;
+        }
+        console.warn(
+          `[ai-agent] ${model} falló con ${response.status}; rotando al siguiente modelo gratis.`
+        );
         lastError = new AIError(
-          `OpenRouter respondió ${response.status}: ${text.slice(0, 200)}`,
+          `OpenRouter respondió ${response.status}: ${String(errMessage).slice(0, 200)}`,
           503
         );
         continue;
@@ -164,27 +275,51 @@ async function callChatJSON(config: any, messages: any[]): Promise<any> {
 
       const result = await response.json();
       const content = result.choices?.[0]?.message?.content;
-      if (!content) throw new AIError('La IA no devolvió contenido.', 503);
+      if (!content) {
+        console.warn(
+          `[ai-agent] ${model} no devolvió contenido; rotando al siguiente modelo gratis.`
+        );
+        lastError = new AIError('La IA no devolvió contenido.', 503);
+        continue;
+      }
+      console.log(
+        `[ai-agent] OpenRouter respondió con el modelo ${result.model || model}.`
+      );
       return parseJsonContent(
         typeof content === 'string' ? content : JSON.stringify(content)
       );
     } catch (error: any) {
       if (error instanceof AIError) {
-        // 401/429/402 no mejoran con el modelo de respaldo: se reportan ya.
+        // 401/429/402 no mejoran con otro modelo: se reportan ya. El 429
+        // aquí solo llega si es el límite diario (los demás 429 se
+        // convierten en lastError y rotan con `continue` de arriba).
         if (error.status === 401 || error.status === 429 || error.status === 402) throw error;
         lastError = error;
         continue;
       }
       if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
+        console.warn(
+          `[ai-agent] ${model} tardó demasiado en responder; rotando al siguiente modelo gratis.`
+        );
         lastError = new AIError(
           'La IA tardó demasiado en responder. Intenta de nuevo.',
           504
         );
         continue;
       }
+      console.warn(
+        `[ai-agent] Error de red con ${model}: ${error?.message || error}; rotando al siguiente modelo gratis.`
+      );
       lastError = error;
       continue;
     }
+  }
+
+  if (sawRateLimit) {
+    throw new AIError(
+      'Todos los modelos gratis de OpenRouter devolvieron límite de peticiones (429). Espera unos minutos y vuelve a intentar; si el mensaje persiste, el límite diario de la cuenta (50 peticiones por día) puede estar agotado: se reinicia a las 00:00 UTC, y una compra única de $10 en OpenRouter lo sube a 1.000 peticiones por día.',
+      429
+    );
   }
   throw lastError || new AIError('No se pudo contactar con la IA.', 503);
 }

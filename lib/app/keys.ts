@@ -29,7 +29,7 @@ export const SECRET_KEYS: SecretKeyDef[] = [
   { key: 'ia_api_key', label: 'IA_API_KEY', group: 'ai',
     hint: 'Llave de OpenRouter (se crea en openrouter.ai/keys). Sin ella el análisis y el plan devuelven un error claro, no una plantilla.' },
   { key: 'ia_model', label: 'IA_MODEL', group: 'ai',
-    placeholder: 'google/gemma-4-31b-it:free', hint: 'Modelo de OpenRouter. Por defecto google/gemma-4-31b-it:free; respaldo openrouter/free.' },
+    placeholder: 'auto', hint: 'auto (recomendado): rota automáticamente entre los modelos gratis verificados (Gemma 4, Ernie, Nemotron...); o escribe un modelo concreto, p. ej. google/gemma-4-31b-it:free, que se prueba primero y luego rota por el resto.' },
 
   // Seguridad
   { key: 'CRON_SECRET', label: 'CRON_SECRET', group: 'security',
