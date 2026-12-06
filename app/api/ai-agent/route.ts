@@ -3,217 +3,336 @@ import { getCurrentUser } from '@/app/actions/auth';
 import { getSupabaseAdmin } from '@/lib/supabase/admin';
 import { canAccessClient } from '@/lib/growth/access';
 import type { SocialProvider } from '@/types/database';
-import { getSetting } from '@/lib/app/settings';
+import { getSettings } from '@/lib/app/settings';
 
-// Configuraciones por proveedor de IA
+// Configuraciones por proveedor de IA.
+// OpenRouter es compatible con la API de OpenAI y tiene modelos :free a $0
+// (20 peticiones/min, 50/día gratis; 1.000/día con una compra única de $10).
+// NOTA: el antiguo proveedor "openroute" era OpenRouteService (rutas y
+// direcciones), no tiene nada que ver con IA y se eliminó.
 const PROVIDERS_CONFIG = {
   openai: {
     name: 'OpenAI',
+    baseUrl: 'https://api.openai.com/v1/chat/completions',
     apiHeader: 'Authorization',
     apiValue: 'Bearer ',
-    models: ['gpt-4', 'gpt-3.5-turbo', 'gpt-4o'],
+    models: ['gpt-4o', 'gpt-4', 'gpt-3.5-turbo'],
     defaultModel: 'gpt-4o',
   },
   freellmapi: {
     name: 'freellmapi',
+    baseUrl: 'https://api.freellmapi.com/v1/chat/completions',
     apiHeader: 'Authorization',
     apiValue: 'Bearer ',
     models: ['auto', 'freellm/fast', 'freellm/pro'],
     defaultModel: 'auto',
   },
-  openroute: {
-    name: 'openroute',
+  openrouter: {
+    name: 'OpenRouter',
+    baseUrl: 'https://openrouter.ai/api/v1/chat/completions',
     apiHeader: 'Authorization',
     apiValue: 'Bearer ',
-    models: ['auto', 'openroute/directions'],
-    defaultModel: 'auto',
+    models: ['google/gemma-4-31b-it:free', 'openrouter/free'],
+    defaultModel: 'google/gemma-4-31b-it:free',
+    fallbackModel: 'openrouter/free',
   },
 };
 
-// Obtener configuración actual del proveedor desde Supabase
+// Obtener configuración actual del proveedor desde Supabase.
+// Antes usaba .select(...).in('key', [6 claves]).single(): .single() con
+// varias filas siempre falla (PGRST116) y caía al default sin key. Ahora se
+// leen las claves con getSettings, que además descifra app_settings.value.
 async function getProviderConfig() {
-  try {
-    const supabase = getSupabaseAdmin();
-    const { data } = await supabase
-      .from('app_settings')
-      .select('key, value')
-      .in('key', [
-        'ia_provider',
-        'ia_api_key',
-        'ia_model',
-        'ia_temperature',
-        'ia_max_tokens',
-        'ia_timeout',
-      ])
-      .single();
-    
-    if (data) {
-      const settings: Record<string, string> = {};
-      if (Array.isArray(data)) {
-        data.forEach((row: any) => { settings[row.key] = row.value; });
-      } else {
-        // Si es un objeto único (como el resultado de .single())
-        settings[data.key] = data.value;
-      }
-      
-      const provider = settings.ia_provider || 'freellmapi';
-      const providerConfig = PROVIDERS_CONFIG[provider as keyof typeof PROVIDERS_CONFIG];
-      const model = settings.ia_model || providerConfig?.defaultModel || 'auto';
-      
-      return {
-        provider,
-        apiKey: settings.ia_api_key || '',
-        model,
-        temperature: parseFloat(settings.ia_temperature || '0.7'),
-        maxTokens: parseInt(settings.ia_max_tokens || '4000'),
-        timeout: parseInt(settings.ia_timeout || '30'),
-        config: providerConfig || PROVIDERS_CONFIG.freellmapi,
-      };
-    }
-  } catch (e) {
-    console.warn('Error reading IA provider config from Supabase:', e);
-  }
-  
-  // Default: freellmapi gratuito
+  const settings = await getSettings([
+    'ia_provider',
+    'ia_api_key',
+    'ia_model',
+    'ia_temperature',
+    'ia_max_tokens',
+    'ia_timeout',
+  ]).catch(() => ({} as Record<string, string | null>));
+
+  const requested = settings.ia_provider || 'openrouter';
+  const provider = (PROVIDERS_CONFIG as Record<string, any>)[requested]
+    ? requested
+    : 'openrouter';
+  const providerConfig =
+    (PROVIDERS_CONFIG as Record<string, any>)[provider] ||
+    PROVIDERS_CONFIG.openrouter;
+
   return {
-    provider: 'freellmapi',
-    apiKey: '',
-    model: 'auto',
-    temperature: 0.7,
-    maxTokens: 4000,
-    timeout: 30,
-    config: PROVIDERS_CONFIG.freellmapi,
+    provider,
+    apiKey: settings.ia_api_key || '',
+    model: settings.ia_model || providerConfig.defaultModel,
+    temperature: parseFloat(settings.ia_temperature || '0.7') || 0.7,
+    maxTokens: parseInt(settings.ia_max_tokens || '4000') || 4000,
+    timeout: parseInt(settings.ia_timeout || '60') || 60,
+    config: providerConfig,
   };
 }
 
-// Función auxiliar para análisis de negocio con proveedor configurable
-async function analyzeBusiness(data: any, config: any): Promise<any> {
-  const provider = config.provider || 'freellmapi';
-  const apiKey = config.apiKey || '';
-  const model = config.model || 'auto';
-  const temperature = config.temperature || 0.7;
-  
-  // Si no hay API key o usa clave de prueba, usar análisis local/simulado
-  if (!apiKey || apiKey.startsWith('sk-test') || apiKey === 'sk-test-key-for-slt-development-only-1234567890abcdef') {
-    // Análisis local/simulado - no requiere API key
-    return {
-      category: data.category || 'General',
-      target_audience: data.target_audience || 'General audience',
-      competitors: data.competitors || [],
-      brand_colors: data.brand_colors || ['#0a1931', '#00d4ff'],
-      tone: data.tone || 'Profesional',
-      key_messages: [
-        `Calidad y profesionalismo en ${data.business_name}`,
-        'Solución eficiente y confiable',
-        'Enfoque centrado en el cliente'
-      ],
-      insights: [
-        `Tu negocio ${data.business_name} se destaca por su enfoque en calidad`,
-        'Considera destacar los beneficios únicos en cada publicación',
-        'Usa testimonios reales para generar confianza'
-      ]
-    };
-  }
-  
-  // Llamada real al proveedor de IA
-  try {
-    const response = await fetch('https://api.freellmapi.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: model === 'auto' ? 'freellm/fast' : model,
-        messages: [
-          {
-            role: 'system',
-            content: 'Eres un experto en marketing y análisis de negocios. Proporciona insights estratégicos y recomendaciones prácticas.'
-          },
-          {
-            role: 'user',
-            content: `Analiza el siguiente negocio y proporciona un análisis completo:\n\nNombre: ${data.business_name}\nCategoría: ${data.category || 'General'}\nDescripción: ${data.description || ''}\nAudiencia objetivo: ${data.target_audience || 'General audience'}\nCompetidores: ${data.competitors?.join(', ') || 'Ninguno'}\nColores de marca: ${data.brand_colors?.join(', ') || 'Ninguno'}\nTono de comunicación: ${data.tone || 'Profesional'}\n\nProporciona un JSON con: category, target_audience, competitors, brand_colors, tone, key_messages (array de 3), insights (array de 3).`
-          }
-        ],
-        temperature: temperature,
-        max_tokens: model === 'auto' ? 1000 : undefined,
-      }),
-    });
-    
-    // Si la llamada a freellmapi falla, intentar con openroute o caer de regreso local
-    if (!response.ok) {
-      console.warn('freellmapi call failed, trying fallback...');
-      // Intentar con openroute para routing/navigation
-      if (provider !== 'openroute') {
-        try {
-          const routeResponse = await fetch('https://api.openroute.com/v2/directions/driving-car', {
-            method: 'POST',
-            headers: {
-              'Authorization': 'sk-test-openroute-key',
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-              coordinates: [[-99.133209, 19.432608], [-99.150647, 19.436167]],
-              instructions: true,
-              language: 'es-MX',
-            }),
-          });
-          
-          if (routeResponse.ok) {
-            return { type: 'route', data: await routeResponse.json() };
-          }
-        } catch (e) {
-          console.error('Route fallback also failed:', e);
-        }
-      }
-      
-      // Caer de regreso al análisis local
-      return analyzeBusiness(data, { ...config, apiKey: '' });
-    }
-    
-    if (!response.ok) {
-      return analyzeBusiness(data, { ...config, apiKey: '' });
-    }
-    
-    const result = await response.json();
-    return result.choices?.[0]?.message?.content 
-      ? JSON.parse(result.choices[0].message.content)
-      : analyzeBusiness(data, { ...config, apiKey: '' });
-    
-  } catch (error) {
-    console.error('Error in IA analysis:', error);
-    // Caer de regreso al análisis local
-    return analyzeBusiness(data, { ...config, apiKey: '' });
+// Error de IA con mensaje claro para el usuario y código HTTP.
+class AIError extends Error {
+  status: number;
+  constructor(message: string, status = 503) {
+    super(message);
+    this.status = status;
   }
 }
 
-// Generar plan de publicación (siempre local, no requiere API key)
-function generateContentPlan(data: any) {
-  const dates: string[] = [];
-  const posts = [];
+// Extrae un objeto JSON de la respuesta del modelo (tolera ```json y texto
+// alrededor del JSON).
+function parseJsonContent(content: string): any {
+  const cleaned = content
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/, '');
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    const start = cleaned.indexOf('{');
+    const end = cleaned.lastIndexOf('}');
+    if (start >= 0 && end > start) return JSON.parse(cleaned.slice(start, end + 1));
+    throw new AIError('La IA no devolvió un JSON válido.', 503);
+  }
+}
 
-  const startDate = new Date();
+// Una llamada de chat al proveedor configurado, con respuesta JSON.
+// Con OpenRouter reintenta una vez con el modelo de respaldo (openrouter/free)
+// si el modelo principal falla; 401/429/402 se reportan tal cual, sin reintento.
+async function callChatJSON(config: any, messages: any[]): Promise<any> {
+  if (!config.apiKey) {
+    throw new AIError(
+      'Falta configurar la llave de OpenRouter. Créala en https://openrouter.ai/keys y guárdala en Configuración → Asistente de IA (IA_API_KEY).',
+      503
+    );
+  }
+  const baseUrl =
+    config.config?.baseUrl || PROVIDERS_CONFIG.openrouter.baseUrl;
+  const models = [config.model];
+  const fallback = config.config?.fallbackModel;
+  if (fallback && fallback !== config.model) models.push(fallback);
 
-  for (let week = 0; week < data.duration_weeks; week++) {
-    for (let day = 0; day < 7; day++) {
-      for (let postNum = 0; postNum < Math.ceil(data.posts_per_week / 7); postNum++) {
-        if (postNum === 0) {
-          const date = new Date(startDate);
-          date.setDate(startDate.getDate() + week * 7 + day);
-          
-          posts.push({
-            date: date.toISOString().split('T')[0],
-            platforms: data.platforms,
-            titulo: `Publicación ${posts.length + 1} - ${data.business_name || 'Negocio'}`,
-            descripcion: `Contenido relevante para nuestra audiencia en ${data.platforms.join(', ')}`,
-            hashtag: `#${(data.business_name || 'negocio').replace(/\s+/g, '')}`,
-            hora_sugerida: '10:00',
-            tipo: day % 5 === 0 ? 'imagen' : 'texto'
-          });
+  let lastError: any = null;
+  for (const model of models) {
+    try {
+      const response = await fetch(baseUrl, {
+        method: 'POST',
+        headers: {
+          [config.config?.apiHeader || 'Authorization']: `${config.config?.apiValue || 'Bearer '}${config.apiKey}`,
+          'Content-Type': 'application/json',
+          'X-Title': 'SLT',
+        },
+        body: JSON.stringify({
+          model,
+          messages,
+          temperature: config.temperature ?? 0.7,
+          max_tokens: config.maxTokens ?? 4000,
+          ...(config.provider === 'openrouter'
+            ? { response_format: { type: 'json_object' } }
+            : {}),
+        }),
+        signal: AbortSignal.timeout((config.timeout || 60) * 1000),
+      });
+
+      if (!response.ok) {
+        const text = await response.text().catch(() => '');
+        if (response.status === 401) {
+          throw new AIError(
+            'La llave de OpenRouter no es válida o caducó. Revisa IA_API_KEY en Configuración → Asistente de IA.',
+            401
+          );
         }
+        if (response.status === 429) {
+          throw new AIError(
+            'Se alcanzó el límite gratuito de OpenRouter (20 peticiones por minuto o 50 por día). Intenta de nuevo más tarde.',
+            429
+          );
+        }
+        if (response.status === 402) {
+          throw new AIError(
+            'OpenRouter requiere créditos para este modelo. Usa un modelo :free.',
+            402
+          );
+        }
+        lastError = new AIError(
+          `OpenRouter respondió ${response.status}: ${text.slice(0, 200)}`,
+          503
+        );
+        continue;
       }
+
+      const result = await response.json();
+      const content = result.choices?.[0]?.message?.content;
+      if (!content) throw new AIError('La IA no devolvió contenido.', 503);
+      return parseJsonContent(
+        typeof content === 'string' ? content : JSON.stringify(content)
+      );
+    } catch (error: any) {
+      if (error instanceof AIError) {
+        // 401/429/402 no mejoran con el modelo de respaldo: se reportan ya.
+        if (error.status === 401 || error.status === 429 || error.status === 402) throw error;
+        lastError = error;
+        continue;
+      }
+      if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
+        lastError = new AIError(
+          'La IA tardó demasiado en responder. Intenta de nuevo.',
+          504
+        );
+        continue;
+      }
+      lastError = error;
+      continue;
     }
   }
+  throw lastError || new AIError('No se pudo contactar con la IA.', 503);
+}
+
+// Carga el contexto del negocio guardado: perfil activo, nombre del cliente
+// (vive en clients.name) y análisis más reciente.
+async function loadBusinessContext(supabase: any, clientId: string) {
+  const { data: profile } = await supabase
+    .from('business_profiles')
+    .select('*')
+    .eq('client_id', clientId)
+    .eq('activo', true)
+    .order('creado_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  let businessName: string | null = null;
+  if (profile) {
+    const { data: clientRow } = await supabase
+      .from('clients')
+      .select('name')
+      .eq('id', clientId)
+      .single();
+    businessName = clientRow?.name || null;
+  }
+
+  const { data: latestAnalysis } = await supabase
+    .from('business_analyses')
+    .select('*')
+    .eq('client_id', clientId)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  return { profile: profile || null, businessName, latestAnalysis: latestAnalysis || null };
+}
+
+// Análisis de negocio con IA real (OpenRouter). Si la IA falla, lanza AIError
+// con un mensaje claro: nunca se devuelve una plantilla silenciosa.
+async function analyzeBusiness(data: any, config: any): Promise<any> {
+  const analysis = await callChatJSON(config, [
+    {
+      role: 'system',
+      content:
+        'Eres un experto en marketing y análisis de negocios. Respondes siempre con un objeto JSON válido, sin texto fuera del JSON, en español.',
+    },
+    {
+      role: 'user',
+      content: `Analiza el siguiente negocio y devuelve un JSON con: category, target_audience, competitors (array), brand_colors (array de hex), tone, key_messages (array de 3 mensajes clave específicos de este negocio, no genéricos), insights (array de 3 recomendaciones concretas y específicas para este negocio).
+
+Nombre: ${data.business_name}
+Categoría: ${data.category || 'General'}
+Descripción: ${data.description || ''}
+Audiencia objetivo: ${data.target_audience || 'General'}
+Competidores: ${(data.competitors || []).join(', ') || 'Ninguno'}
+Colores de marca: ${(data.brand_colors || []).join(', ') || 'Ninguno'}
+Tono de comunicación: ${data.tone || 'Profesional'}`,
+    },
+  ]);
+
+  return {
+    category: analysis.category || data.category || 'General',
+    target_audience: analysis.target_audience || data.target_audience || 'General',
+    competitors: Array.isArray(analysis.competitors)
+      ? analysis.competitors
+      : data.competitors || [],
+    brand_colors: Array.isArray(analysis.brand_colors)
+      ? analysis.brand_colors
+      : data.brand_colors || [],
+    tone: analysis.tone || data.tone || 'Profesional',
+    key_messages: Array.isArray(analysis.key_messages) ? analysis.key_messages : [],
+    insights: Array.isArray(analysis.insights) ? analysis.insights : [],
+  };
+}
+
+// Generar plan de publicación con IA real (OpenRouter) en UNA sola llamada:
+// todo el plan (análisis + posts) sale de esa llamada, para no gastar el
+// límite gratuito (50 peticiones/día) con una llamada por post.
+// Mantiene la estructura de plan_data que ya espera el calendario
+// (posts con campo `date`; se añade también `fecha_posteo` con el mismo valor
+// porque el diálogo lo muestra con ese nombre).
+async function generateContentPlan(
+  data: any,
+  config: any,
+  context: { analysis?: any; profile?: any }
+) {
+  const totalPosts = (data.duration_weeks || 1) * (data.posts_per_week || 3);
+  const totalDays = (data.duration_weeks || 1) * 7;
+  const startDate = new Date();
+  startDate.setDate(startDate.getDate() + 1); // el plan empieza mañana
+  const businessName = data.business_name || 'Negocio';
+  const analysisData = context.analysis?.analysis_data || context.analysis || null;
+
+  const result = await callChatJSON(config, [
+    {
+      role: 'system',
+      content:
+        'Eres un estratega de contenido para redes sociales. Respondes siempre con un objeto JSON válido, sin texto fuera del JSON, en español.',
+    },
+    {
+      role: 'user',
+      content: `Genera un plan de contenido para este negocio. Devuelve un JSON con: posts (array de ${totalPosts} publicaciones) y suggestions (array de 3 consejos). Cada post debe tener: titulo, descripcion (copy listo para publicar, específico del negocio, en el tono indicado), hashtag, hora_sugerida (HH:MM), tipo (texto, imagen, video o carrusel) y plataforma (una de: ${data.platforms.join(', ')}). Reparte los posts a lo largo de ${data.duration_weeks} semana(s), ${data.posts_per_week} por semana. No incluyas fechas: las asigna el sistema.
+
+Negocio: ${businessName}
+Categoría: ${data.category || 'General'}
+Descripción / propuesta de valor: ${data.description || ''}
+Audiencia objetivo: ${data.target_audience || 'General'}
+Competidores: ${(data.competitors || []).join(', ') || 'Ninguno'}
+Tono de comunicación: ${data.tone || 'Profesional'}
+${analysisData?.key_messages ? `Mensajes clave del análisis: ${analysisData.key_messages.join(' | ')}` : ''}
+${analysisData?.insights ? `Insights del análisis: ${analysisData.insights.join(' | ')}` : ''}`,
+    },
+  ]);
+
+  const postsRaw = Array.isArray(result.posts) ? result.posts : [];
+  if (postsRaw.length === 0) {
+    throw new AIError('La IA no devolvió publicaciones para el plan.', 503);
+  }
+
+  const posts = postsRaw.slice(0, totalPosts).map((p: any, i: number) => {
+    // Fecha: la que dé la IA si es válida y cae dentro del plan; si no,
+    // se reparte uniformemente desde mañana a lo largo del plan.
+    let dateStr: string | null = null;
+    const rawDate = typeof p.date === 'string' ? p.date : typeof p.fecha_posteo === 'string' ? p.fecha_posteo : null;
+    if (rawDate && /^\d{4}-\d{2}-\d{2}$/.test(rawDate)) {
+      const d = new Date(`${rawDate}T12:00:00`);
+      const end = new Date(startDate);
+      end.setDate(end.getDate() + totalDays);
+      if (!isNaN(d.getTime()) && d >= startDate && d < end) dateStr = rawDate;
+    }
+    if (!dateStr) {
+      const d = new Date(startDate);
+      d.setDate(startDate.getDate() + Math.floor((i * totalDays) / totalPosts));
+      dateStr = d.toISOString().split('T')[0];
+    }
+    const tipo = ['texto', 'imagen', 'video', 'carrusel'].includes(p.tipo) ? p.tipo : 'texto';
+    return {
+      date: dateStr,
+      fecha_posteo: dateStr,
+      platforms: data.platforms,
+      plataforma: data.platforms.includes(p.plataforma) ? p.plataforma : data.platforms[0],
+      titulo: p.titulo || `Publicación ${i + 1} - ${businessName}`,
+      descripcion: p.descripcion || '',
+      hashtag: p.hashtag || '',
+      hora_sugerida: p.hora_sugerida || '10:00',
+      tipo,
+    };
+  });
 
   return {
     plan: {
@@ -222,20 +341,22 @@ function generateContentPlan(data: any) {
       total_posts: posts.length,
       posts_per_week: data.posts_per_week,
       platforms: data.platforms,
-      posts
+      posts,
     },
-    suggestions: [
-      'Mantén consistencia en los horarios de publicación',
-      'Interactúa con tus seguidores en las primeras 2 horas',
-      'Usa emojis para incrementar el engagement en Instagram'
-    ]
+    suggestions: Array.isArray(result.suggestions) && result.suggestions.length > 0
+      ? result.suggestions
+      : [
+          'Mantén consistencia en los horarios de publicación',
+          'Interactúa con tus seguidores en las primeras 2 horas',
+          'Usa emojis para incrementar el engagement en Instagram',
+        ],
   };
 }
 
 // Generar prompt de imagen (siempre local)
 function generateImagePrompt(data: any, config: any) {
-  const provider = config.provider || 'freellmapi';
-  const model = config.model || 'auto';
+  const provider = config.provider || 'openrouter';
+  const model = config.model || 'google/gemma-4-31b-it:free';
   
   // Prompt genérico que puede usarse con cualquier proveedor
   return `Prompt creativo para: ${data.prompt} • Proveedor: ${provider} • Modelo: ${model}`;
@@ -321,29 +442,7 @@ export async function POST(request: NextRequest) {
   try {
     switch (action) {
       case 'analyze_business': {
-        const { 
-          business_name, 
-          category, 
-          description, 
-          target_audience, 
-          competitors,
-          brand_colors,
-          tone 
-        } = payload as {
-          business_name: string;
-          category?: string;
-          description?: string;
-          target_audience?: string;
-          competitors?: string[];
-          brand_colors?: string[];
-          tone?: string;
-        };
-
-        if (!business_name) {
-          return NextResponse.json({ error: 'business_name es requerido.' }, { status: 400 });
-        }
-
-        const analysis = await analyzeBusiness({
+        let {
           business_name,
           category,
           description,
@@ -351,7 +450,57 @@ export async function POST(request: NextRequest) {
           competitors,
           brand_colors,
           tone
-        }, config);
+        } = payload as {
+          business_name?: string;
+          category?: string;
+          description?: string;
+          target_audience?: string;
+          competitors?: string[] | string;
+          brand_colors?: string[] | string;
+          tone?: string;
+        };
+
+        // Completar con el perfil guardado del cliente: "Analizar negocio"
+        // debe usar los datos que ya se tienen, aunque el diálogo no los mande.
+        const ctx = await loadBusinessContext(supabase, clientId);
+        const saved = ctx.profile;
+        business_name =
+          (typeof business_name === 'string' && business_name.trim()
+            ? business_name.trim()
+            : ctx.businessName) || undefined;
+        category = category || saved?.sector || undefined;
+        description = description || saved?.propuesta_de_valor || undefined;
+        target_audience = target_audience || saved?.publico_objetivo || undefined;
+        const competitorList = toTextArray(competitors);
+        competitors = competitorList.length > 0 ? competitorList : saved?.competidores || [];
+        brand_colors = toTextArray(brand_colors);
+        tone = tone || saved?.tono_marca || 'Profesional';
+
+        if (!business_name) {
+          return NextResponse.json(
+            { error: 'Primero guarda el perfil de la empresa en la pestaña Perfil: falta el nombre del negocio.' },
+            { status: 400 }
+          );
+        }
+
+        let analysis;
+        try {
+          analysis = await analyzeBusiness({
+            business_name,
+            category,
+            description,
+            target_audience,
+            competitors,
+            brand_colors,
+            tone
+          }, config);
+        } catch (error: any) {
+          const status = error instanceof AIError ? error.status : 503;
+          return NextResponse.json(
+            { error: error?.message || 'No se pudo generar el análisis con IA.' },
+            { status }
+          );
+        }
 
         const { data: saved } = await supabase
           .from('business_analyses')
@@ -373,27 +522,67 @@ export async function POST(request: NextRequest) {
       }
 
       case 'generate_content_plan': {
-        const { 
-          name, 
-          duration_weeks, 
-          platforms, 
+        const {
+          name,
+          duration_weeks,
+          platforms,
           posts_per_week,
-          business_name
+          business_name,
+          category,
+          description,
+          target_audience,
+          competitors,
+          brand_colors,
+          tone
         } = payload as {
           name: string;
           duration_weeks: number;
           platforms: SocialProvider[];
           posts_per_week: number;
           business_name?: string;
+          category?: string;
+          description?: string;
+          target_audience?: string;
+          competitors?: string[] | string;
+          brand_colors?: string[] | string;
+          tone?: string;
         };
 
         if (!name || !platforms || !duration_weeks) {
-          return NextResponse.json({ 
-            error: 'name, duration_weeks y platforms son requeridos.' 
+          return NextResponse.json({
+            error: 'name, duration_weeks y platforms son requeridos.'
           }, { status: 400 });
         }
 
-        const planData = generateContentPlan(payload);
+        // El plan se genera con IA desde el perfil guardado y el análisis
+        // más reciente del cliente (no con la plantilla local).
+        const planCtx = await loadBusinessContext(supabase, clientId);
+        const planSaved = planCtx.profile;
+        let planData;
+        try {
+          planData = await generateContentPlan(
+            {
+              ...payload,
+              business_name: business_name || planCtx.businessName,
+              category: category || planSaved?.sector,
+              description: description || planSaved?.propuesta_de_valor,
+              target_audience: target_audience || planSaved?.publico_objetivo,
+              competitors: toTextArray(competitors).length > 0
+                ? toTextArray(competitors)
+                : planSaved?.competidores || [],
+              brand_colors: toTextArray(brand_colors),
+              tone: tone || planSaved?.tono_marca || 'Profesional',
+            },
+            config,
+            { analysis: planCtx.latestAnalysis, profile: planSaved }
+          );
+        } catch (error: any) {
+          const status = error instanceof AIError ? error.status : 503;
+          return NextResponse.json(
+            { error: error?.message || 'No se pudo generar el plan con IA.' },
+            { status }
+          );
+        }
 
         const { data: saved } = await supabase
           .from('content_plans')

@@ -108,9 +108,10 @@ export function VirtualAgentDialog({
   useEffect(() => {
     if (open) {
       loadLatestAnalysis();
+      loadBusinessProfile();
       loadOpenaiApiKey();
     }
-  }, [open]);
+  }, [open, activeClientId]);
 
   useEffect(() => {
     if (savedAnalysis) {
@@ -142,6 +143,32 @@ export function VirtualAgentDialog({
       const data = await response.json();
       if (data?.analyses?.length > 0) setSavedAnalysis(data.analyses[0]);
     } catch (e) { console.error('Error cargando análisis:', e); }
+  };
+
+  // Precarga el formulario de análisis con el perfil guardado de la empresa
+  // (Paso 1: business_profiles). Si no hay perfil guardado, se deja el
+  // formulario como está; la API pedirá guardar el perfil si falta el nombre.
+  const loadBusinessProfile = async () => {
+    try {
+      const response = await fetch('/api/ai-agent', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'get_business_profile', client_id: activeClientId }),
+      });
+      const data = await response.json();
+      if (data?.profile || data?.business_name) {
+        const p = data.profile || {};
+        setBusinessForm({
+          business_name: data.business_name || '',
+          category: p.sector || '',
+          description: p.propuesta_de_valor || '',
+          target_audience: p.publico_objetivo || '',
+          competitors: Array.isArray(p.competidores) ? p.competidores.join(', ') : '',
+          brand_colors: '#0a1931, #00d4ff',
+          tone: p.tono_marca || 'Profesional',
+        });
+      }
+    } catch (e) { /* sin perfil guardado, el análisis lo indicará */ }
   };
 
   const handleBusinessSubmit = async () => {
@@ -359,7 +386,7 @@ export function VirtualAgentDialog({
           {activeTab === 'analyze' && (
             <div className="space-y-6">
               <h3 className="text-lg font-semibold text-white mb-2">1. Análisis del Negocio</h3>
-              <p className="text-sm text-slate-400 mb-4">Completa la información para generar insights y recomendaciones.</p>
+              <p className="text-sm text-slate-400 mb-4">Los datos se cargan del perfil guardado de la empresa. Puedes editarlos antes de analizar.</p>
               <div className="grid gap-4">
                 <div>
                   <label className="block text-xs font-semibold uppercase text-slate-400 mb-1">Nombre del negocio *</label>

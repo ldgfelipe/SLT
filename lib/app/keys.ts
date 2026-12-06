@@ -11,6 +11,7 @@ export interface SecretKeyDef {
 }
 
 export const SECRET_KEY_GROUPS: Array<{ id: string; label: string }> = [
+  { id: 'ai', label: 'Asistente de IA (OpenRouter)' },
   { id: 'security', label: 'Seguridad' },
   { id: 'meta', label: 'Meta / Facebook / Instagram' },
   { id: 'tiktok', label: 'TikTok' },
@@ -21,6 +22,15 @@ export const SECRET_KEY_GROUPS: Array<{ id: string; label: string }> = [
 ];
 
 export const SECRET_KEYS: SecretKeyDef[] = [
+  // Asistente de IA (OpenRouter): modelos :free a $0, 20 peticiones/min
+  // y 50/día gratis (1.000/día con una compra única de $10 en OpenRouter).
+  { key: 'ia_provider', label: 'IA_PROVIDER', group: 'ai',
+    placeholder: 'openrouter', hint: 'Proveedor de IA: openrouter (gratis) u openai.' },
+  { key: 'ia_api_key', label: 'IA_API_KEY', group: 'ai',
+    hint: 'Llave de OpenRouter (se crea en openrouter.ai/keys). Sin ella el análisis y el plan devuelven un error claro, no una plantilla.' },
+  { key: 'ia_model', label: 'IA_MODEL', group: 'ai',
+    placeholder: 'google/gemma-4-31b-it:free', hint: 'Modelo de OpenRouter. Por defecto google/gemma-4-31b-it:free; respaldo openrouter/free.' },
+
   // Seguridad
   { key: 'CRON_SECRET', label: 'CRON_SECRET', group: 'security',
     hint: 'Debe coincidir con la que usan los crons (Supabase o Vercel).' },
