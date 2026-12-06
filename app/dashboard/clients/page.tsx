@@ -90,6 +90,7 @@ export default async function ClientsPage() {
         </div>
 
         {currentUser.role === 'root' && <CreateClientDialog />}
+      </div>
 
       {/* Selector de ambiente debajo del título - visible en desktop, oculto en móvil pequeño */}
       {currentUser.role === 'root' && (
@@ -101,7 +102,7 @@ export default async function ClientsPage() {
         </div>
       )}
 
-      {/** Error handling moved up /**/}
+      {/* Error handling moved up */}
 
       <ClientsList clients={clientsWithCounts} activeClientId={activeClientId} />
     </div>
