@@ -75,6 +75,22 @@ export function DashboardSidebar({
     setMobileMenuOpen(false);
   }, [pathname]);
 
+  // Bloquear el scroll del fondo mientras el menú lateral está abierto
+  // y permitir cerrarlo con Escape
+  React.useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileMenuOpen(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [mobileMenuOpen]);
+
   return (
     <>
       {/* Botón móvil - Header con menú desplegable */}
@@ -86,20 +102,28 @@ export function DashboardSidebar({
         {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
       </button>
 
-      {/* Menú móvil desplegable */}
+      {/* Menú móvil lateral desplegable */}
       {mobileMenuOpen && (
-        <div className="fixed top-16 left-4 z-[100] w-64 bg-slate-900/95 border border-slate-800/50 rounded-xl shadow-2xl lg:hidden">
-          <MobileMenuContent
-            clients={clients}
-            activeClientId={activeClientId}
-            currentUser={currentUser}
-            isRoot={isRoot}
-            pathname={pathname}
-            isActive={isActive}
-            visibleItems={visibleItems}
-            onClose={() => setMobileMenuOpen(false)}
+        <>
+          {/* Fondo oscuro: tocar fuera cierra el menú */}
+          <div
+            className="fixed inset-0 z-[100] bg-black/60 lg:hidden"
+            onClick={() => setMobileMenuOpen(false)}
+            aria-hidden="true"
           />
-        </div>
+          <div className="fixed inset-y-0 left-0 z-[101] flex w-72 max-w-[85vw] flex-col overflow-y-auto bg-slate-900 border-r border-slate-800/50 shadow-2xl lg:hidden">
+            <MobileMenuContent
+              clients={clients}
+              activeClientId={activeClientId}
+              currentUser={currentUser}
+              isRoot={isRoot}
+              pathname={pathname}
+              isActive={isActive}
+              visibleItems={visibleItems}
+              onClose={() => setMobileMenuOpen(false)}
+            />
+          </div>
+        </>
       )}
 
       {/* Sidebar desktop - permanente */}
@@ -157,6 +181,13 @@ function MobileMenuContent({
           </div>
           <span className="font-bold text-base text-white">SLT</span>
         </Link>
+        <button
+          onClick={onClose}
+          className="rounded-lg p-1.5 text-slate-300 hover:text-white hover:bg-slate-800/60 transition"
+          aria-label="Cerrar menú"
+        >
+          <X className="h-5 w-5" />
+        </button>
       </div>
 
       {/* Nav */}
