@@ -191,7 +191,12 @@ async function callChatJSON(config: any, messages: any[]): Promise<any> {
 
 // Carga el contexto del negocio guardado: perfil activo, nombre del cliente
 // (vive en clients.name) y análisis más reciente.
-async function loadBusinessContext(supabase: any, clientId: string) {
+async function loadBusinessContext(supabase: any, clientId: string | null) {
+  // clientId puede ser null (el POST ya devuelve 400 antes para las acciones
+  // que lo requieren); en ese caso no hay contexto que cargar.
+  if (!clientId) {
+    return { profile: null, businessName: null, latestAnalysis: null };
+  }
   const { data: profile } = await supabase
     .from('business_profiles')
     .select('*')
