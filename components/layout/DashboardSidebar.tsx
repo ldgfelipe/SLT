@@ -190,6 +190,13 @@ function MobileMenuContent({
         </button>
       </div>
 
+      {/* Cambio de cliente / ambiente */}
+      {clients.length > 0 && (
+        <div className="p-2.5 border-b border-slate-800/50">
+          <ClientSwitcher clients={clients} activeClientId={activeClientId} />
+        </div>
+      )}
+
       {/* Nav */}
       <nav className="flex-1 p-2 space-y-1 overflow-y-auto">
         {visibleItems.map((item) => {
