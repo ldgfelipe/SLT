@@ -26,6 +26,15 @@ const FREE_MODEL_ROTATION: string[] = [
   'openrouter/free',
 ];
 
+// Modelos de Groq verificados (2026-12-06): plan gratis permanente
+// (~1.000 peticiones/día por modelo, 8.000 tokens/min, 200.000 tokens/día;
+// el límite que manda es el de tokens). Groq cuenta prompt_tokens +
+// max_tokens contra los 8.000/min ANTES de generar, por eso las llamadas
+// a Groq se limitan a GROQ_MAX_TOKENS. Los modelos Llama de Groq ya no
+// están en el plan gratis (retirados ago-2026): no usar llama-3.3-70b-versatile.
+const GROQ_MODELS: string[] = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'];
+const GROQ_MAX_TOKENS = 3500;
+
 // Detecta si un error 429 de OpenRouter es el límite DIARIO de la cuenta
 // (50 peticiones/día con menos de $10 comprados; 1.000/día con $10 o más),
 // que es común a todos los modelos :free. En ese caso rotar no sirve:
@@ -80,6 +89,15 @@ const PROVIDERS_CONFIG = {
     defaultModel: 'google/gemma-4-31b-it:free',
     fallbackModel: 'openrouter/free',
   },
+  groq: {
+    name: 'Groq',
+    baseUrl: 'https://api.groq.com/openai/v1/chat/completions',
+    apiHeader: 'Authorization',
+    apiValue: 'Bearer ',
+    models: GROQ_MODELS,
+    defaultModel: 'openai/gpt-oss-120b',
+    maxTokens: GROQ_MAX_TOKENS,
+  },
 };
 
 // Obtener configuración actual del proveedor desde Supabase.
@@ -94,6 +112,7 @@ async function getProviderConfig() {
     'ia_temperature',
     'ia_max_tokens',
     'ia_timeout',
+    'groq_api_key',
   ]).catch(() => ({} as Record<string, string | null>));
 
   const requested = settings.ia_provider || 'openrouter';
@@ -104,12 +123,23 @@ async function getProviderConfig() {
     (PROVIDERS_CONFIG as Record<string, any>)[provider] ||
     PROVIDERS_CONFIG.openrouter;
 
+  const groqApiKey = settings.groq_api_key || '';
+  const iaApiKey = settings.ia_api_key || '';
+  const configuredMaxTokens = parseInt(settings.ia_max_tokens || '4000') || 4000;
   return {
     provider,
-    apiKey: settings.ia_api_key || '',
+    // La llave del proveedor principal: Groq usa groq_api_key, los demás ia_api_key.
+    apiKey: provider === 'groq' ? groqApiKey : iaApiKey,
+    iaApiKey,
+    groqApiKey,
     model: settings.ia_model || providerConfig.defaultModel,
     temperature: parseFloat(settings.ia_temperature || '0.7') || 0.7,
-    maxTokens: parseInt(settings.ia_max_tokens || '4000') || 4000,
+    // Groq cuenta prompt_tokens + max_tokens contra los 8.000/min antes de
+    // generar: se limita a GROQ_MAX_TOKENS para no rebotar con 413.
+    maxTokens:
+      provider === 'groq'
+        ? Math.min(configuredMaxTokens, GROQ_MAX_TOKENS)
+        : configuredMaxTokens,
     timeout: parseInt(settings.ia_timeout || '60') || 60,
     config: providerConfig,
   };
@@ -118,9 +148,11 @@ async function getProviderConfig() {
 // Error de IA con mensaje claro para el usuario y código HTTP.
 class AIError extends Error {
   status: number;
-  constructor(message: string, status = 503) {
+  code?: string;
+  constructor(message: string, status = 503, code?: string) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -141,45 +173,42 @@ function parseJsonContent(content: string): any {
   }
 }
 
-// Una llamada de chat al proveedor configurado, con respuesta JSON.
-// Con OpenRouter rota por los modelos gratis verificados
-// (FREE_MODEL_ROTATION): si IA_MODEL tiene un modelo concreto, se prueba
-// primero y luego el resto de la lista; si está vacío o es "auto", se usa
-// la lista tal cual. Ante 429/404/5xx, JSON inválido o timeout de un modelo,
-// se pasa al siguiente sin devolver error todavía; solo si todos fallan se
-// devuelve un AIError claro. El 429 del límite DIARIO de la cuenta se
-// detecta por el cuerpo del error (isDailyFreeLimit) o por los headers
-// X-RateLimit, y corta la rotación de inmediato, porque ningún modelo
-// gratis responderá hasta las 00:00 UTC.
+// Intenta una llamada de chat con JSON en UN proveedor, rotando por sus
+// modelos: OpenRouter rota por FREE_MODEL_ROTATION; Groq por GROQ_MODELS;
+// otros proveedores prueban su modelo y su fallbackModel si lo tienen.
+// Ante 429/404/5xx, JSON inválido o timeout de un modelo, se pasa al
+// siguiente sin devolver error todavía; solo si todos fallan se devuelve
+// un AIError. El 429 del límite DIARIO de OpenRouter se detecta por el
+// cuerpo del error (isDailyFreeLimit) o por los headers X-RateLimit, y
+// corta la rotación de inmediato, porque ningún modelo gratis de
+// OpenRouter responderá hasta las 00:00 UTC (código 'daily_limit').
+// El 401 (llave inválida, código 'invalid_key') y el 402 (sin créditos,
+// código 'no_credits') se reportan de inmediato, sin rotar: ningún
+// modelo los arregla.
 // NOTA: OpenRouter también acepta un campo `models` con fallbacks en el
 // body, pero no se usa aquí a propósito: con él los errores por modelo
 // quedan ocultos dentro de una sola respuesta y no se podría detectar el
 // límite diario ni registrar qué modelo falló y con qué status.
-async function callChatJSON(config: any, messages: any[]): Promise<any> {
-  if (!config.apiKey) {
-    throw new AIError(
-      'Falta configurar la llave de OpenRouter. Créala en https://openrouter.ai/keys y guárdala en Configuración → Asistente de IA (IA_API_KEY).',
-      503
-    );
-  }
-  const baseUrl =
-    config.config?.baseUrl || PROVIDERS_CONFIG.openrouter.baseUrl;
-  const isOpenRouter = config.provider === 'openrouter';
-
-  let models: string[];
-  if (isOpenRouter) {
-    const configured =
-      typeof config.model === 'string' ? config.model.trim() : '';
-    const ordered =
-      configured && configured !== 'auto'
-        ? [configured, ...FREE_MODEL_ROTATION]
-        : [...FREE_MODEL_ROTATION];
-    models = [...new Set(ordered)];
-  } else {
-    models = [config.model];
-    const fallback = config.config?.fallbackModel;
-    if (fallback && fallback !== config.model) models.push(fallback);
-  }
+async function tryProviderModels(
+  providerKey: string,
+  providerCfg: any,
+  apiKey: string,
+  models: string[],
+  messages: any[],
+  opts: { maxTokens: number; timeout: number; temperature: number }
+): Promise<any> {
+  const displayName =
+    providerKey === 'groq'
+      ? 'Groq'
+      : providerKey === 'openrouter'
+        ? 'OpenRouter'
+        : providerKey;
+  const keyHint =
+    providerKey === 'groq'
+      ? 'Revisa GROQ_API_KEY en Configuración → Groq (respaldo).'
+      : 'Revisa IA_API_KEY en Configuración → Asistente de IA.';
+  const useJsonFormat = providerKey === 'openrouter' || providerKey === 'groq';
+  const baseUrl = providerCfg.baseUrl;
 
   let lastError: any = null;
   let sawRateLimit = false;
@@ -189,20 +218,20 @@ async function callChatJSON(config: any, messages: any[]): Promise<any> {
       const response = await fetch(baseUrl, {
         method: 'POST',
         headers: {
-          [config.config?.apiHeader || 'Authorization']: `${config.config?.apiValue || 'Bearer '}${config.apiKey}`,
+          [providerCfg.apiHeader || 'Authorization']: `${providerCfg.apiValue || 'Bearer '}${apiKey}`,
           'Content-Type': 'application/json',
           'X-Title': 'SLT',
         },
         body: JSON.stringify({
           model,
           messages,
-          temperature: config.temperature ?? 0.7,
-          max_tokens: config.maxTokens ?? 4000,
-          ...(isOpenRouter
+          temperature: opts.temperature ?? 0.7,
+          max_tokens: opts.maxTokens ?? 4000,
+          ...(useJsonFormat
             ? { response_format: { type: 'json_object' } }
             : {}),
         }),
-        signal: AbortSignal.timeout((config.timeout || 60) * 1000),
+        signal: AbortSignal.timeout((opts.timeout || 60) * 1000),
       });
 
       if (!response.ok) {
@@ -218,14 +247,16 @@ async function callChatJSON(config: any, messages: any[]): Promise<any> {
 
         if (response.status === 401) {
           throw new AIError(
-            'La llave de OpenRouter no es válida o caducó. Revisa IA_API_KEY en Configuración → Asistente de IA.',
-            401
+            `La llave de ${displayName} no es válida o caducó. ${keyHint}`,
+            401,
+            'invalid_key'
           );
         }
         if (response.status === 402) {
           throw new AIError(
-            'OpenRouter requiere créditos para este modelo o la cuenta tiene saldo negativo. Usa un modelo :free y revisa el saldo en openrouter.ai.',
-            402
+            `${displayName} requiere créditos para este modelo o la cuenta tiene saldo negativo. Usa un modelo gratis y revisa el saldo.`,
+            402,
+            'no_credits'
           );
         }
         if (response.status === 429) {
@@ -234,28 +265,34 @@ async function callChatJSON(config: any, messages: any[]): Promise<any> {
             response.headers.get('x-ratelimit-reset') || 0
           );
           const remaining = response.headers.get('x-ratelimit-remaining');
-          // Límite diario: el reset está a más de 5 minutos (el límite por
-          // minuto se resetea en ~60 s). El cuerpo del error también lo marca.
+          // Límite diario (solo OpenRouter): el reset está a más de 5
+          // minutos (el límite por minuto se resetea en ~60 s). El cuerpo
+          // del error también lo marca.
           const dailyByHeaders =
             remaining === '0' && resetMs > Date.now() + 5 * 60 * 1000;
-          if (isDailyFreeLimit(errorBody ?? text) || dailyByHeaders) {
+          if (
+            providerKey === 'openrouter' &&
+            (isDailyFreeLimit(errorBody ?? text) || dailyByHeaders)
+          ) {
             throw new AIError(
               'Se agotó el límite diario gratis de OpenRouter (50 peticiones por día en la cuenta). Ningún modelo gratis responderá hasta las 00:00 UTC. Una compra única de $10 en OpenRouter lo sube a 1.000 peticiones por día.',
-              429
+              429,
+              'daily_limit'
             );
           }
           console.warn(
-            `[ai-agent] ${model} devolvió 429 (límite por modelo/proveedor); rotando al siguiente modelo gratis.`
+            `[ai-agent] ${displayName} ${model} devolvió 429 (límite por modelo/proveedor); rotando al siguiente modelo.`
           );
           lastError = new AIError(
             `El modelo ${model} devolvió límite de peticiones (429).`,
-            429
+            429,
+            'rate_limit'
           );
           continue;
         }
         if (response.status === 404 || response.status === 400) {
           console.warn(
-            `[ai-agent] ${model} no disponible (${response.status}): ${String(errMessage).slice(0, 160)}; rotando al siguiente modelo gratis.`
+            `[ai-agent] ${displayName} ${model} no disponible (${response.status}): ${String(errMessage).slice(0, 160)}; rotando al siguiente modelo.`
           );
           lastError = new AIError(
             `El modelo ${model} no está disponible (${response.status}).`,
@@ -264,10 +301,10 @@ async function callChatJSON(config: any, messages: any[]): Promise<any> {
           continue;
         }
         console.warn(
-          `[ai-agent] ${model} falló con ${response.status}; rotando al siguiente modelo gratis.`
+          `[ai-agent] ${displayName} ${model} falló con ${response.status}; rotando al siguiente modelo.`
         );
         lastError = new AIError(
-          `OpenRouter respondió ${response.status}: ${String(errMessage).slice(0, 200)}`,
+          `${displayName} respondió ${response.status}: ${String(errMessage).slice(0, 200)}`,
           503
         );
         continue;
@@ -277,29 +314,36 @@ async function callChatJSON(config: any, messages: any[]): Promise<any> {
       const content = result.choices?.[0]?.message?.content;
       if (!content) {
         console.warn(
-          `[ai-agent] ${model} no devolvió contenido; rotando al siguiente modelo gratis.`
+          `[ai-agent] ${displayName} ${model} no devolvió contenido; rotando al siguiente modelo.`
         );
         lastError = new AIError('La IA no devolvió contenido.', 503);
         continue;
       }
       console.log(
-        `[ai-agent] OpenRouter respondió con el modelo ${result.model || model}.`
+        `[ai-agent] ${displayName} respondió con el modelo ${result.model || model}.`
       );
       return parseJsonContent(
         typeof content === 'string' ? content : JSON.stringify(content)
       );
     } catch (error: any) {
       if (error instanceof AIError) {
-        // 401/429/402 no mejoran con otro modelo: se reportan ya. El 429
-        // aquí solo llega si es el límite diario (los demás 429 se
-        // convierten en lastError y rotan con `continue` de arriba).
-        if (error.status === 401 || error.status === 429 || error.status === 402) throw error;
+        // 401/402/límite diario: no mejoran con otro modelo del mismo
+        // proveedor, se reportan ya (el llamador decide si prueba otro
+        // proveedor). Un JSON inválido (sin código) sí rota.
+        if (
+          error.code === 'invalid_key' ||
+          error.code === 'no_credits' ||
+          error.code === 'daily_limit' ||
+          error.code === 'rate_limit'
+        ) {
+          throw error;
+        }
         lastError = error;
         continue;
       }
       if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
         console.warn(
-          `[ai-agent] ${model} tardó demasiado en responder; rotando al siguiente modelo gratis.`
+          `[ai-agent] ${displayName} ${model} tardó demasiado en responder; rotando al siguiente modelo.`
         );
         lastError = new AIError(
           'La IA tardó demasiado en responder. Intenta de nuevo.',
@@ -308,7 +352,7 @@ async function callChatJSON(config: any, messages: any[]): Promise<any> {
         continue;
       }
       console.warn(
-        `[ai-agent] Error de red con ${model}: ${error?.message || error}; rotando al siguiente modelo gratis.`
+        `[ai-agent] Error de red con ${displayName} ${model}: ${error?.message || error}; rotando al siguiente modelo.`
       );
       lastError = error;
       continue;
@@ -317,11 +361,122 @@ async function callChatJSON(config: any, messages: any[]): Promise<any> {
 
   if (sawRateLimit) {
     throw new AIError(
-      'Todos los modelos gratis de OpenRouter devolvieron límite de peticiones (429). Espera unos minutos y vuelve a intentar; si el mensaje persiste, el límite diario de la cuenta (50 peticiones por día) puede estar agotado: se reinicia a las 00:00 UTC, y una compra única de $10 en OpenRouter lo sube a 1.000 peticiones por día.',
-      429
+      providerKey === 'openrouter'
+        ? 'Todos los modelos gratis de OpenRouter devolvieron límite de peticiones (429). Espera unos minutos y vuelve a intentar; si el mensaje persiste, el límite diario de la cuenta (50 peticiones por día) puede estar agotado: se reinicia a las 00:00 UTC, y una compra única de $10 en OpenRouter lo sube a 1.000 peticiones por día.'
+        : `Todos los modelos de ${displayName} devolvieron límite de peticiones (429). Espera unos minutos y vuelve a intentar.`,
+      429,
+      'rate_limit'
     );
   }
   throw lastError || new AIError('No se pudo contactar con la IA.', 503);
+}
+
+// Una llamada de chat con JSON: proveedor principal (ia_provider, por
+// defecto OpenRouter) y, si falla en todos sus modelos o se agota su
+// límite diario, Groq como respaldo cuando hay groq_api_key configurada
+// (y viceversa si el principal es Groq y hay ia_api_key). Sin la llave
+// del respaldo, el comportamiento es el mismo que antes. Un 401 (llave
+// inválida) o 402 (sin créditos) se reporta aparte, sin probar el otro
+// proveedor: la llave hay que corregirla, no rotarla.
+async function callChatJSON(config: any, messages: any[]): Promise<any> {
+  const primaryName: string = config.provider || 'openrouter';
+  const primaryCfg =
+    (PROVIDERS_CONFIG as Record<string, any>)[primaryName] ||
+    PROVIDERS_CONFIG.openrouter;
+
+  const attempts: Array<{ name: string; cfg: any; apiKey: string }> = [];
+  const pushAttempt = (name: string, cfg: any, apiKey: string) => {
+    if (apiKey && !attempts.some((a) => a.name === name)) {
+      attempts.push({ name, cfg, apiKey });
+    }
+  };
+  pushAttempt(primaryName, primaryCfg, config.apiKey || '');
+  if (primaryName === 'openrouter') {
+    pushAttempt('groq', PROVIDERS_CONFIG.groq, config.groqApiKey || '');
+  } else if (primaryName === 'groq') {
+    pushAttempt('openrouter', PROVIDERS_CONFIG.openrouter, config.iaApiKey || '');
+  }
+
+  if (attempts.length === 0) {
+    const missingMsg =
+      primaryName === 'groq'
+        ? 'Falta configurar la llave de Groq. Créala en https://console.groq.com/keys y guárdala en Configuración → Groq (respaldo) (GROQ_API_KEY).'
+        : 'Falta configurar la llave de OpenRouter. Créala en https://openrouter.ai/keys y guárdala en Configuración → Asistente de IA (IA_API_KEY).';
+    throw new AIError(missingMsg, 503, 'missing_key');
+  }
+
+  const modelsFor = (name: string, cfg: any): string[] => {
+    if (name === 'openrouter') {
+      const configured =
+        typeof config.model === 'string' ? config.model.trim() : '';
+      const ordered =
+        configured && configured !== 'auto'
+          ? [configured, ...FREE_MODEL_ROTATION]
+          : [...FREE_MODEL_ROTATION];
+      return [...new Set(ordered)];
+    }
+    if (name === 'groq') {
+      const configured =
+        typeof config.model === 'string' ? config.model.trim() : '';
+      const ordered =
+        configured && GROQ_MODELS.includes(configured)
+          ? [configured, ...GROQ_MODELS]
+          : [...GROQ_MODELS];
+      return [...new Set(ordered)];
+    }
+    const list = [config.model];
+    const fallback = cfg?.fallbackModel;
+    if (fallback && fallback !== config.model) list.push(fallback);
+    return list;
+  };
+
+  const maxTokensFor = (name: string): number =>
+    name === 'groq'
+      ? Math.min(config.maxTokens ?? 4000, GROQ_MAX_TOKENS)
+      : (config.maxTokens ?? 4000);
+
+  const failures: Array<{ name: string; error: any }> = [];
+  for (const attempt of attempts) {
+    try {
+      return await tryProviderModels(
+        attempt.name,
+        attempt.cfg,
+        attempt.apiKey,
+        modelsFor(attempt.name, attempt.cfg),
+        messages,
+        {
+          maxTokens: maxTokensFor(attempt.name),
+          timeout: config.timeout || 60,
+          temperature: config.temperature ?? 0.7,
+        }
+      );
+    } catch (error: any) {
+      if (
+        error instanceof AIError &&
+        (error.code === 'invalid_key' || error.code === 'no_credits')
+      ) {
+        throw error;
+      }
+      failures.push({ name: attempt.name, error });
+      if (attempt !== attempts[attempts.length - 1]) {
+        console.warn(
+          `[ai-agent] ${attempt.name} falló (${error?.message || error}); probando el proveedor de respaldo.`
+        );
+      }
+    }
+  }
+
+  const last = failures[failures.length - 1];
+  const detail = failures
+    .map((f) => `${f.name}: ${f.error?.message || f.error}`)
+    .join(' | ');
+  throw new AIError(
+    failures.length > 1
+      ? `Se agotaron los proveedores de IA (${failures.map((f) => f.name).join(' y ')}). ${detail}`
+      : detail || 'No se pudo contactar con la IA.',
+    last?.error instanceof AIError ? last.error.status : 503,
+    last?.error instanceof AIError ? last.error.code : undefined
+  );
 }
 
 // Carga el contexto del negocio guardado: perfil activo, nombre del cliente
@@ -362,7 +517,7 @@ async function loadBusinessContext(supabase: any, clientId: string | null) {
   return { profile: profile || null, businessName, latestAnalysis: latestAnalysis || null };
 }
 
-// Análisis de negocio con IA real (OpenRouter). Si la IA falla, lanza AIError
+// Análisis de negocio con IA real (OpenRouter, con Groq como respaldo si se agota). Si la IA falla, lanza AIError
 // con un mensaje claro: nunca se devuelve una plantilla silenciosa.
 async function analyzeBusiness(data: any, config: any): Promise<any> {
   const analysis = await callChatJSON(config, [

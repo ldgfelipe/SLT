@@ -12,6 +12,7 @@ export interface SecretKeyDef {
 
 export const SECRET_KEY_GROUPS: Array<{ id: string; label: string }> = [
   { id: 'ai', label: 'Asistente de IA (OpenRouter)' },
+  { id: 'groq', label: 'Groq (respaldo)' },
   { id: 'security', label: 'Seguridad' },
   { id: 'meta', label: 'Meta / Facebook / Instagram' },
   { id: 'tiktok', label: 'TikTok' },
@@ -30,6 +31,13 @@ export const SECRET_KEYS: SecretKeyDef[] = [
     hint: 'Llave de OpenRouter (se crea en openrouter.ai/keys). Sin ella el análisis y el plan devuelven un error claro, no una plantilla.' },
   { key: 'ia_model', label: 'IA_MODEL', group: 'ai',
     placeholder: 'auto', hint: 'auto (recomendado): rota automáticamente entre los modelos gratis verificados (Gemma 4, Ernie, Nemotron...); o escribe un modelo concreto, p. ej. google/gemma-4-31b-it:free, que se prueba primero y luego rota por el resto.' },
+
+  // Groq (respaldo): plan gratis permanente (~200.000 tokens/día). Entra
+  // solo cuando OpenRouter agota su límite diario o falla en todos sus
+  // modelos gratis. Sin esta llave, el asistente sigue funcionando solo
+  // con OpenRouter, como antes.
+  { key: 'groq_api_key', label: 'GROQ_API_KEY', group: 'groq',
+    hint: 'Llave de Groq (se crea en console.groq.com/keys). Respaldo gratis del asistente de IA; se guarda cifrada.' },
 
   // Seguridad
   { key: 'CRON_SECRET', label: 'CRON_SECRET', group: 'security',
