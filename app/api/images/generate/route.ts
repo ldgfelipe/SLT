@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser } from '@/app/actions/auth';
 import { canAccessClient } from '@/lib/growth/access';
+import { getSetting } from '@/lib/app/settings';
 
 export async function POST(request: NextRequest) {
   const user = await getCurrentUser();
@@ -8,21 +9,31 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'No autenticado.' }, { status: 401 });
   }
 
-  const { prompt, openai_api_key, platform, image_type } = await request.json();
+  // La llave de OpenAI se lee solo en el servidor (app_settings cifrado);
+  // nunca se pide ni se acepta desde el navegador.
+  const { prompt, platform, image_type, client_id } = await request.json();
 
   if (!prompt) {
     return NextResponse.json({ error: 'Prompt es requerido.' }, { status: 400 });
   }
 
-  if (!openai_api_key) {
-    return NextResponse.json({ error: 'API key de OpenAI requerida.' }, { status: 400 });
+  if (client_id && !canAccessClient(user, client_id)) {
+    return NextResponse.json({ error: 'Sin acceso a ese cliente.' }, { status: 403 });
+  }
+
+  const openaiApiKey = await getSetting('openai_api_key');
+  if (!openaiApiKey) {
+    return NextResponse.json(
+      { error: 'API key de OpenAI no configurada. Configúrala en Dashboard → Configuración.' },
+      { status: 400 }
+    );
   }
 
   try {
     const imageResponse = await fetch('https://api.openai.com/v1/images/generations', {
       method: 'POST',
       headers: {
-        'Authorization': `Bearer ${openai_api_key}`,
+        'Authorization': `Bearer ${openaiApiKey}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({

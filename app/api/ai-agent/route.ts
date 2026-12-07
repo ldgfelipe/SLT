@@ -794,21 +794,9 @@ export async function POST(request: NextRequest) {
     .eq('id', user.id)
     .single();
 
-  // Si el usuario no tiene client_id, intentar usar el primer cliente disponible
+  // Sin ambiente activo no se adivina: antes root caía en el primer cliente
+  // por created_at y el análisis/plan podía mezclarse entre clientes.
   let clientId: string | null = userData?.client_id || null;
-
-  if (!clientId && user.role === 'root') {
-    // Root puede usar cualquier cliente, usar el primero disponible
-    const { data: clients } = await supabase
-      .from('clients')
-      .select('id')
-      .order('created_at')
-      .limit(1);
-    
-    if (clients && clients.length > 0) {
-      clientId = clients[0].id;
-    }
-  }
 
   // El payload puede indicar el ambiente activo (p. ej. el formulario de perfil);
   // se respeta solo si el usuario tiene acceso a ese cliente.
@@ -826,8 +814,8 @@ export async function POST(request: NextRequest) {
   const requiresClientId = !actionsWithoutClientId.includes(action);
 
   if (!clientId && requiresClientId) {
-    return NextResponse.json({ 
-      error: 'Usuario no tiene client_id. Asigna un cliente al usuario o contacta al administrador.' 
+    return NextResponse.json({
+      error: 'No hay un cliente/ambiente activo seleccionado. Selecciona un ambiente antes de continuar.'
     }, { status: 400 });
   }
 
@@ -908,7 +896,7 @@ export async function POST(request: NextRequest) {
           );
         }
 
-        const { data: saved } = await supabase
+        const { data: saved, error: analysisInsertError } = await supabase
           .from('business_analyses')
           .insert({
             client_id: clientId,
@@ -923,6 +911,12 @@ export async function POST(request: NextRequest) {
           })
           .select()
           .single();
+        if (analysisInsertError || !saved) {
+          return NextResponse.json(
+            { error: `No se pudo guardar el análisis: ${analysisInsertError?.message || 'error desconocido'}` },
+            { status: 500 }
+          );
+        }
 
         return NextResponse.json({ analysis: saved }, { status: 201 });
       }
@@ -1030,7 +1024,7 @@ export async function POST(request: NextRequest) {
           );
         }
 
-        const { data: saved } = await supabase
+        const { data: saved, error: planInsertError } = await supabase
           .from('content_plans')
           .insert({
             client_id: clientId,
@@ -1042,6 +1036,12 @@ export async function POST(request: NextRequest) {
           })
           .select()
           .single();
+        if (planInsertError || !saved) {
+          return NextResponse.json(
+            { error: `No se pudo guardar el plan: ${planInsertError?.message || 'error desconocido'}` },
+            { status: 500 }
+          );
+        }
 
         return NextResponse.json({ plan: saved }, { status: 201 });
       }
@@ -1290,10 +1290,14 @@ export async function GET(request: NextRequest) {
   }
 
   const action = request.nextUrl.searchParams.get('action');
-  
-  // Si hay acción específica, pasarla como payload POST
+  const clientIdParam = request.nextUrl.searchParams.get('client_id');
+
+  // Si hay acción específica, pasarla como payload POST, con el ambiente
+  // activo si viene (antes se perdía y caía en el cliente por defecto).
   if (action) {
-    const body = JSON.stringify({ action });
+    const body = JSON.stringify(
+      clientIdParam ? { action, client_id: clientIdParam } : { action }
+    );
     const fakeRequest: NextRequest = {
       nextUrl: new URL('http://localhost'),
       headers: { 'content-type': 'application/json' },

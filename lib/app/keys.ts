@@ -29,6 +29,8 @@ export const SECRET_KEYS: SecretKeyDef[] = [
     placeholder: 'openrouter', hint: 'Proveedor de IA: openrouter (gratis) u openai.' },
   { key: 'ia_api_key', label: 'IA_API_KEY', group: 'ai',
     hint: 'Llave de OpenRouter (se crea en openrouter.ai/keys). Sin ella el análisis y el plan devuelven un error claro, no una plantilla.' },
+  { key: 'openai_api_key', label: 'OPENAI_API_KEY', group: 'ai',
+    hint: 'Llave de OpenAI para generar imágenes (DALL-E). Se lee solo en el servidor; nunca viaja al navegador. Sin ella, las propuestas quedan sin imagen.' },
   { key: 'ia_model', label: 'IA_MODEL', group: 'ai',
     placeholder: 'auto', hint: 'auto (recomendado): rota automáticamente entre los modelos gratis verificados (Gemma 4, Ernie, Nemotron...); o escribe un modelo concreto, p. ej. google/gemma-4-31b-it:free, que se prueba primero y luego rota por el resto.' },
 

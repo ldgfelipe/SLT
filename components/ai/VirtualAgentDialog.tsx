@@ -112,8 +112,6 @@ export function VirtualAgentDialog({
     analysis_id: '',
   });
 
-  const [openaiApiKey, setOpenaiApiKey] = useState('');
-
   // Capa A1: fichas de competencia del análisis en curso.
   const [competitorProfiles, setCompetitorProfiles] = useState<CompetitorProfile[]>([]);
 
@@ -135,11 +133,18 @@ export function VirtualAgentDialog({
     }));
   };
 
+  // Al cambiar de ambiente, las propuestas/análisis del cliente anterior no
+  // deben guardarse en el nuevo: se limpia el estado del diálogo.
+  useEffect(() => {
+    setSavedAnalysis(null);
+    setGeneratedPlan(null);
+    setPosts([]);
+  }, [activeClientId]);
+
   useEffect(() => {
     if (open) {
       loadLatestAnalysis();
       loadBusinessProfile();
-      loadOpenaiApiKey();
     }
   }, [open, activeClientId]);
 
@@ -159,19 +164,16 @@ export function VirtualAgentDialog({
     }
   }, [savedAnalysis]);
 
-  const loadOpenaiApiKey = async () => {
-    try {
-      const response = await fetch('/api/settings/get?name=openai_api_key');
-      const data = await response.json();
-      if (data?.value) setOpenaiApiKey(data.value);
-    } catch (e) { /* ignore */ }
-  };
-
   const loadLatestAnalysis = async () => {
     try {
-      const response = await fetch('/api/ai-agent?action=get_analyses');
+      const response = await fetch('/api/ai-agent', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'get_analyses', client_id: activeClientId }),
+      });
       const data = await response.json();
-      if (data?.analyses?.length > 0) setSavedAnalysis(data.analyses[0]);
+      // Sin análisis del ambiente activo, no se conserva el de otro cliente.
+      setSavedAnalysis(response.ok && data?.analyses?.length > 0 ? data.analyses[0] : null);
     } catch (e) { console.error('Error cargando análisis:', e); }
   };
 
@@ -216,6 +218,7 @@ export function VirtualAgentDialog({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'analyze_business',
+          client_id: activeClientId,
           ...businessForm,
           competitors: competitorNames(),
           competitor_profiles: competitorProfiles.filter((c) => c.name.trim() || c.handle.trim()),
@@ -223,13 +226,13 @@ export function VirtualAgentDialog({
         })
       });
       const data = await response.json();
-      if (response.ok) {
+      if (response.ok && data.analysis) {
         setSavedAnalysis(data.analysis);
         setBusinessForm({ business_name: '', category: '', description: '', target_audience: '', competitors: '', brand_colors: '#0a1931, #00d4ff', tone: 'Profesional' });
         setCompetitorProfiles([]);
         setActiveTab('plans');
       } else {
-        alert(data.error || 'Error al analizar el negocio');
+        alert(data.error || 'El análisis no se guardó. Inténtalo de nuevo.');
       }
     } catch (e) { alert('Error de conexión'); }
     finally { setSaving(false); }
@@ -245,6 +248,7 @@ export function VirtualAgentDialog({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'generate_content_plan',
+          client_id: activeClientId,
           name: planForm.name,
           duration_weeks: planForm.duration_weeks,
           platforms: planForm.platforms,
@@ -266,13 +270,16 @@ export function VirtualAgentDialog({
         return;
       }
 
-      setGeneratedPlan(planData.plan);
-      schedulePosts(planData.plan);
-      
-      // Si hay API Key de OpenAI, generar imágenes
-      if (openaiApiKey && posts.length > 0) {
-        await generateImages();
+      const newPosts = schedulePosts(planData.plan);
+      if (!planData.plan || newPosts.length === 0) {
+        alert('El plan no se guardó o no trajo publicaciones. Inténtalo de nuevo.');
+        return;
       }
+      setGeneratedPlan(planData.plan);
+
+      // Imágenes con los posts recién generados (no con el estado anterior).
+      // La llave de OpenAI la lee el servidor; nunca viaja al navegador.
+      await generateImages(newPosts);
       
       setActiveTab('images');
       alert('Plan de contenido generado. Ahora puedes generar imágenes.');
@@ -282,24 +289,27 @@ export function VirtualAgentDialog({
     finally { setSaving(false); }
   };
 
-  const generateImages = async () => {
-    if (!openaiApiKey || posts.length === 0) return;
+  const generateImages = async (postsToProcess: any[] = posts) => {
+    if (postsToProcess.length === 0) return;
 
     const imageResults: Array<{ post_titulo: string; image_url: string | null; prompt: string }> = [];
-    
-    for (const post of posts) {
+
+    for (const post of postsToProcess) {
       try {
         const imageResponse = await fetch('/api/images/generate', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             prompt: post.prompt || post.descripcion,
-            openai_api_key: openaiApiKey,
+            client_id: activeClientId,
             platform: planForm.platforms[0]
           })
         });
         
         const imageData = await imageResponse.json();
+        // Sin llave configurada (o error del servidor) no se reintenta
+        // por cada post: las propuestas quedan sin imagen y ya.
+        if (!imageResponse.ok) break;
         if (imageData.image_url) {
           imageResults.push({
             post_titulo: post.titulo,
@@ -339,6 +349,7 @@ export function VirtualAgentDialog({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'save_to_calendar',
+          client_id: activeClientId,
           plan: {
             name: generatedPlan.name,
             duration_weeks: planForm.duration_weeks,
@@ -352,9 +363,7 @@ export function VirtualAgentDialog({
       const data = await response.json();
 
       if (response.ok) {
-        if (openaiApiKey) {
-          await generateImages();
-        }
+        await generateImages();
         setActiveTab('images');
         // Las aprobadas llegan al calendario como BORRADORES: hay que
         // aprobarlas desde el calendario para que se programen.

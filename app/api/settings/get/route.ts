@@ -8,6 +8,12 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'No autenticado.' }, { status: 401 });
   }
 
+  // Igual que el POST: solo root. Antes cualquier usuario con sesión podía
+  // leer valores descifrados de app_settings, incluidas llaves de API.
+  if (user.role !== 'root') {
+    return NextResponse.json({ error: 'Solo administrador root puede leer configuraciones.' }, { status: 403 });
+  }
+
   const { searchParams } = new URL(request.url);
   const name = searchParams.get('name');
 
