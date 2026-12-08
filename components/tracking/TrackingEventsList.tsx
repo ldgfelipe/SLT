@@ -11,6 +11,7 @@ export interface TrackingEventRow {
   contact_id: string | null;
   event_type: 'pageview' | 'conversion';
   url: string;
+  metadata?: Record<string, unknown> | null;
   created_at: string;
   tracking_sites?: { domain: string } | null;
 }
@@ -57,20 +58,42 @@ export function TrackingEventsList({ events, sites }: TrackingEventsListProps) {
                 {siteMap.get(ev.tracking_site_id) || ev.tracking_sites?.domain || '—'}
               </td>
               <td className="px-4 py-3">
-                <span
-                  className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                {(() => {
+                  const kind =
+                    typeof ev.metadata?.event_kind === 'string'
+                      ? ev.metadata.event_kind
+                      : ev.event_type;
+                  const conversionName =
+                    typeof ev.metadata?.conversion_name === 'string'
+                      ? ev.metadata.conversion_name
+                      : null;
+                  const label =
                     ev.event_type === 'conversion'
-                      ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
-                      : 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300'
-                  }`}
-                >
-                  {ev.event_type === 'conversion' ? (
-                    <MousePointerClick className="w-3 h-3" />
-                  ) : (
-                    <Activity className="w-3 h-3" />
-                  )}
-                  {ev.event_type === 'conversion' ? 'Conversión' : 'Visita'}
-                </span>
+                      ? conversionName
+                        ? `Conversión · ${conversionName}`
+                        : 'Conversión'
+                      : kind === 'form_submit'
+                        ? 'Formulario'
+                        : kind === 'click'
+                          ? 'Clic'
+                          : 'Visita';
+                  return (
+                    <span
+                      className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                        ev.event_type === 'conversion'
+                          ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
+                          : 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300'
+                      }`}
+                    >
+                      {ev.event_type === 'conversion' ? (
+                        <MousePointerClick className="w-3 h-3" />
+                      ) : (
+                        <Activity className="w-3 h-3" />
+                      )}
+                      {label}
+                    </span>
+                  );
+                })()}
               </td>
               <td className="px-4 py-3 text-xs text-slate-500 max-w-xs truncate" title={ev.url}>
                 {ev.url}

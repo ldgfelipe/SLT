@@ -191,12 +191,19 @@
       utm_term: utm.utm_term || null,
       utm_content: utm.utm_content || null,
       fingerprint: getFingerprint() || null,
-      metadata: {
-        session_id: getSessionId(),
-        page_title: document.title || '',
-        screen: (screen.width || 0) + 'x' + (screen.height || 0),
-        viewport: (window.innerWidth || 0) + 'x' + (window.innerHeight || 0),
-      },
+      metadata: Object.assign(
+        {
+          session_id: getSessionId(),
+          page_title: document.title || '',
+          screen: (screen.width || 0) + 'x' + (screen.height || 0),
+          viewport: (window.innerWidth || 0) + 'x' + (window.innerHeight || 0),
+          event_kind: eventType || 'pageview',
+        },
+        (customData && customData.metadata) || {}
+      ),
+      conversion_name: (customData && customData.name) || null,
+      conversion_value:
+        customData && typeof customData.value === 'number' ? customData.value : null,
       hp: (customData && customData.hp) || '',
     };
 
@@ -249,37 +256,88 @@
   }
 
   // ------------------------------------------------------------------
-  // Button click tracking (delegación de eventos)
+  // Clics y formularios propios del sitio (etiqueta de conversión)
+  // El servidor decide si la acción cuenta como conversión según las
+  // reglas configuradas en SLT → Pixel & Tracking. Aquí solo se capta
+  // la acción; nunca se envían valores de campos del formulario.
   // ------------------------------------------------------------------
+  function describeElement(el) {
+    if (!el || !el.tagName) return '';
+    var desc = el.tagName.toLowerCase();
+    if (el.id) desc += '#' + el.id;
+    if (el.className && typeof el.className === 'string') {
+      var classes = el.className.trim().split(/\s+/).filter(Boolean).slice(0, 3);
+      if (classes.length) desc += '.' + classes.join('.');
+    }
+    return desc.slice(0, 200);
+  }
+
+  function elementText(el) {
+    var text =
+      (el && (el.innerText || el.textContent || el.value || el.getAttribute('aria-label'))) || '';
+    return String(text).trim().replace(/\s+/g, ' ').slice(0, 120);
+  }
+
   var clickTrackedSelectors = [
-    'button[type="submit"]',
-    'a[href^="/"]',
+    'a',
+    'button',
+    '[role="button"]',
+    'input[type="submit"]',
+    'input[type="button"]',
     '[data-slt-track-click]',
+    '[data-slt-conversion]',
     '.slt-track-click',
   ];
 
   function handleClick(e) {
     var target = e.target;
+    if (!target || !target.closest) return;
     var el = target.closest(clickTrackedSelectors.join(','));
     if (!el) return;
 
-    var eventName = el.getAttribute('data-slt-track-name') || el.textContent?.trim().slice(0, 50) || 'click';
-    var eventType = el.getAttribute('data-slt-track-type') || 'click';
-
-    var customData = {};
-    var dataAttr = el.getAttribute('data-slt-track-data');
-    if (dataAttr) {
-      try {
-        customData = JSON.parse(dataAttr);
-      } catch (err) {
-        customData = { raw: dataAttr };
-      }
+    // El botón submit dentro de un formulario se capta como form_submit,
+    // no como clic, para no duplicar la conversión.
+    var type = (el.getAttribute('type') || '').toLowerCase();
+    if (el.closest('form') && (type === 'submit' || (el.tagName === 'BUTTON' && !type))) {
+      return;
     }
 
-    sendEvent(eventType, { ...customData, element: eventName });
+    var conversionName = el.getAttribute('data-slt-conversion');
+    var eventType =
+      el.getAttribute('data-slt-track-type') ||
+      (conversionName ? 'conversion' : 'click');
+
+    sendEvent(eventType, {
+      name: conversionName || el.getAttribute('data-slt-track-name') || undefined,
+      metadata: {
+        element_text: elementText(el),
+        element_selector: describeElement(el),
+        href: el.href || el.getAttribute('href') || '',
+      },
+    });
   }
 
   document.addEventListener('click', handleClick, true);
+
+  function handleFormSubmit(e) {
+    var form = e.target;
+    if (!form || form.tagName !== 'FORM') return;
+
+    var conversionName = form.getAttribute('data-slt-conversion');
+    sendEvent(conversionName ? 'conversion' : 'form_submit', {
+      name: conversionName || undefined,
+      metadata: {
+        form_id: form.id || '',
+        form_name: form.getAttribute('name') || '',
+        form_action: form.action || form.getAttribute('action') || '',
+        form_selector: describeElement(form),
+        form_method: (form.getAttribute('method') || 'get').toLowerCase(),
+        element_text: e.submitter ? elementText(e.submitter) : '',
+      },
+    });
+  }
+
+  document.addEventListener('submit', handleFormSubmit, true);
 
   // ------------------------------------------------------------------
   // API pública
