@@ -1206,6 +1206,8 @@ export async function POST(request: NextRequest) {
         }
 
         const savedPosts: any[] = [];
+        const savedIndexes: number[] = [];
+        const duplicateIndexes: number[] = [];
         const errors: Array<{ index: number; titulo: string; error: string }> = [];
         let skipped = 0;
 
@@ -1224,6 +1226,34 @@ export async function POST(request: NextRequest) {
           // de 7 días; ahora se usa mañana como fecha predecible.
           const postDate = post.fecha_posteo || post.date || new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().split('T')[0];
           const postTime = post.hora_sugerida || '10:00';
+          const scheduledAt = `${postDate}T${postTime}:00`;
+
+          // Anti-duplicados: guardar dos veces el mismo plan no debe crear
+          // dos borradores idénticos. Si ya existe un post de este cliente
+          // con el mismo título, copy y fecha/hora, se omite y se reporta
+          // como duplicado en vez de insertarlo de nuevo.
+          const { data: duplicateCandidates, error: duplicateError } = await supabase
+            .from('posts')
+            .select('id, descripcion')
+            .eq('client_id', clientId)
+            .eq('titulo', post.titulo)
+            .eq('scheduled_at', scheduledAt)
+            .limit(20);
+          const existingPost = (duplicateCandidates || []).find(
+            (candidate: any) => (candidate.descripcion ?? null) === (post.descripcion ?? null)
+          );
+          if (duplicateError) {
+            errors.push({
+              index,
+              titulo: post.titulo || `Publicación ${index + 1}`,
+              error: `No se pudo verificar duplicados: ${duplicateError.message}`,
+            });
+            continue;
+          }
+          if (existingPost) {
+            duplicateIndexes.push(index);
+            continue;
+          }
 
           const { data: savedPost, error: insertError } = await supabase
             .from('posts')
@@ -1233,7 +1263,7 @@ export async function POST(request: NextRequest) {
               descripcion: post.descripcion,
               imagen_url: post.imagen_url || null,
               plataformas: plan.platforms || ['instagram'],
-              scheduled_at: `${postDate}T${postTime}:00`,
+              scheduled_at: scheduledAt,
               // Las propuestas llegan como BORRADOR: nada se programa sin
               // aprobación explícita. Pasan a 'queued' solo con "Aprobar y
               // programar" en el calendario (PATCH /api/posts/[id]); el cron
@@ -1255,6 +1285,20 @@ export async function POST(request: NextRequest) {
             continue;
           }
           savedPosts.push(savedPost);
+          savedIndexes.push(index);
+        }
+
+        if (savedPosts.length === 0 && duplicateIndexes.length > 0 && errors.length === 0) {
+          return NextResponse.json({
+            saved: 0,
+            total: posts.length,
+            skipped,
+            duplicates: duplicateIndexes.length,
+            savedIndexes,
+            duplicateIndexes,
+            posts: [],
+            errors,
+          }, { status: 200 });
         }
 
         if (savedPosts.length === 0) {
@@ -1265,10 +1309,13 @@ export async function POST(request: NextRequest) {
                 : 'No se pudo guardar ninguna publicación en el calendario.',
             errors,
             skipped,
+            duplicates: duplicateIndexes.length,
+            savedIndexes,
+            duplicateIndexes,
           }, { status: skipped > 0 && errors.length === 0 ? 400 : 500 });
         }
 
-        return NextResponse.json({ saved: savedPosts.length, total: posts.length, skipped, posts: savedPosts, errors }, { status: 201 });
+        return NextResponse.json({ saved: savedPosts.length, total: posts.length, skipped, duplicates: duplicateIndexes.length, savedIndexes, duplicateIndexes, posts: savedPosts, errors }, { status: 201 });
       }
 
       default:

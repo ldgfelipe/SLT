@@ -337,7 +337,10 @@ export function VirtualAgentDialog({
     }
     // Capa C: solo las propuestas aprobadas van al calendario. Las demás se
     // quedan en el plan como borrador.
-    const approved = posts.filter((p) => p.approved);
+    const approvedEntries = posts
+      .map((post, idx) => ({ post, idx }))
+      .filter(({ post }) => post.approved && !post.saved_to_calendar);
+    const approved = approvedEntries.map(({ post }) => post);
     if (approved.length === 0) {
       alert('No hay publicaciones aprobadas. Marca al menos una propuesta con "Aprobar" antes de guardar en el calendario.');
       return;
@@ -363,13 +366,28 @@ export function VirtualAgentDialog({
       const data = await response.json();
 
       if (response.ok) {
+        const doneIndexes = new Set<number>([
+          ...(Array.isArray(data.savedIndexes) ? data.savedIndexes : []),
+          ...(Array.isArray(data.duplicateIndexes) ? data.duplicateIndexes : []),
+        ]);
+        if (doneIndexes.size > 0) {
+          const doneOriginalIndexes = new Set(
+            approvedEntries
+              .filter((_, approvedIdx) => doneIndexes.has(approvedIdx))
+              .map(({ idx }) => idx)
+          );
+          setPosts((prev) => prev.map((post, idx) =>
+            doneOriginalIndexes.has(idx) ? { ...post, saved_to_calendar: true } : post
+          ));
+        }
         await generateImages();
         setActiveTab('images');
         // Las aprobadas llegan al calendario como BORRADORES: hay que
         // aprobarlas desde el calendario para que se programen.
         if (typeof data.saved === 'number' && data.saved < approved.length) {
           const detail = (data.errors || []).map((e: any) => `${e.titulo}: ${e.error}`).join(' | ');
-          alert(`Se guardaron ${data.saved} de ${approved.length} publicaciones aprobadas como borradores en el calendario. Apruébalas desde el calendario para programarlas.${detail ? ' No se pudieron guardar: ' + detail : ''}`);
+          const duplicateNote = data.duplicates ? ` ${data.duplicates} ya estaban en el calendario y no se duplicaron.` : '';
+          alert(`Se guardaron ${data.saved} de ${approved.length} publicaciones aprobadas como borradores en el calendario. Apruébalas desde el calendario para programarlas.${duplicateNote}${detail ? ' No se pudieron guardar: ' + detail : ''}`);
         } else {
           alert(`Publicaciones guardadas como borradores en el calendario (${data.saved ?? approved.length} de ${approved.length} aprobadas). Apruébalas desde el calendario para programarlas.`);
         }
@@ -399,7 +417,7 @@ export function VirtualAgentDialog({
   };
 
   // Capa C: helpers de aprobación (estado local del diálogo).
-  const approvedPosts = posts.filter((p) => p.approved);
+  const approvedPosts = posts.filter((p) => p.approved && !p.saved_to_calendar);
   const setPostApproved = (idx: number, value: boolean) =>
     setPosts((prev) => prev.map((p, i) => (i === idx ? { ...p, approved: value } : p)));
   const approveAll = (value: boolean) =>
