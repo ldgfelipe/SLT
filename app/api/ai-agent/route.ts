@@ -5,7 +5,7 @@ import { canAccessClient } from '@/lib/growth/access';
 import type { SocialProvider } from '@/types/database';
 import { getSettings } from '@/lib/app/settings';
 
-// Modelos :free verificados hoy (2026-12-06) en el catálogo oficial de
+// Modelos :free verificados hoy (2026-12-16) en el catálogo oficial de
 // OpenRouter (https://openrouter.ai/api/v1/models): precio $0, endpoint
 // /chat/completions y response_format (JSON). El catálogo rota cada pocas
 // semanas: si un modelo deja de existir, su llamada devuelve 404 y se pasa
@@ -17,10 +17,10 @@ import { getSettings } from '@/lib/app/settings';
 const FREE_MODEL_ROTATION: string[] = [
   'google/gemma-4-31b-it:free',
   'google/gemma-4-26b-a4b-it:free',
-  'baidu/ernie-5.5-flash-preview:free',
+  'z-ai/glm-5.3:free',
+  'nvidia/nemotron-3.5-super-vl:free',
   'nvidia/nemotron-3.5-lightning:free',
   'nvidia/nemotron-3-ultra-550b-a55b:free',
-  'particle-ai/particle-1:free',
   'recursive/flint-v1.1:free',
   'liquid/lfm-3-1.7b:free',
   'openrouter/free',
@@ -907,7 +907,10 @@ export async function POST(request: NextRequest) {
             competitors,
             brand_colors,
             tone,
-            analysis_data: analysis
+            // Las mini-fichas tal como las escribió el usuario viajan dentro
+            // de analysis_data (jsonb, sin migración) para que al recargar
+            // el diálogo las restaure completas, no solo el nombre.
+            analysis_data: { ...analysis, competitor_profiles: competitorProfiles }
           })
           .select()
           .single();
@@ -1227,6 +1230,16 @@ export async function POST(request: NextRequest) {
           const postDate = post.fecha_posteo || post.date || new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().split('T')[0];
           const postTime = post.hora_sugerida || '10:00';
           const scheduledAt = `${postDate}T${postTime}:00`;
+          // La tabla posts no tiene columna hashtag: el hashtag del plan se
+          // anexa al copy al guardar, para que no se pierda (antes se
+          // descartaba en silencio). Si ya va dentro del copy, no se duplica.
+          const rawHashtag = Array.isArray(post.hashtag) ? post.hashtag.join(' ') : String(post.hashtag || '');
+          const hashtagText = rawHashtag.split(/\s+/).map((t: string) => t.trim()).filter(Boolean)
+            .map((t: string) => (t.startsWith('#') ? t : `#${t}`)).join(' ');
+          const baseCopy = String(post.descripcion || '').trim();
+          const descripcionFinal = !hashtagText || baseCopy.includes(hashtagText)
+            ? (post.descripcion ?? null)
+            : (baseCopy ? `${baseCopy}\n\n${hashtagText}` : hashtagText);
 
           // Anti-duplicados: guardar dos veces el mismo plan no debe crear
           // dos borradores idénticos. Si ya existe un post de este cliente
@@ -1240,7 +1253,7 @@ export async function POST(request: NextRequest) {
             .eq('scheduled_at', scheduledAt)
             .limit(20);
           const existingPost = (duplicateCandidates || []).find(
-            (candidate: any) => (candidate.descripcion ?? null) === (post.descripcion ?? null)
+            (candidate: any) => (candidate.descripcion ?? null) === descripcionFinal
           );
           if (duplicateError) {
             errors.push({
@@ -1260,7 +1273,7 @@ export async function POST(request: NextRequest) {
             .insert({
               client_id: clientId,
               titulo: post.titulo,
-              descripcion: post.descripcion,
+              descripcion: descripcionFinal,
               imagen_url: post.imagen_url || null,
               plataformas: plan.platforms || ['instagram'],
               scheduled_at: scheduledAt,

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, type ChangeEvent } from 'react';
 import { X, Brain, Calendar, Image as ImageIcon, BarChart3, Save, Loader2, Copy, ExternalLink, Check, Settings, User } from 'lucide-react';
 import { usePathname } from 'next/navigation';
 import type { SocialProvider } from '@/types/database';
@@ -114,6 +114,9 @@ export function VirtualAgentDialog({
 
   // Capa A1: fichas de competencia del análisis en curso.
   const [competitorProfiles, setCompetitorProfiles] = useState<CompetitorProfile[]>([]);
+  // Botones de cada propuesta: índice copiado / índice con vista previa abierta.
+  const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
+  const [expandedIdx, setExpandedIdx] = useState<number | null>(null);
 
   // Nombres de competidores derivados de las fichas (o del campo de texto si
   // no hay fichas): es lo que se manda como `competitors` a la API.
@@ -139,6 +142,9 @@ export function VirtualAgentDialog({
     setSavedAnalysis(null);
     setGeneratedPlan(null);
     setPosts([]);
+    setCompetitorProfiles([]);
+    setCopiedIdx(null);
+    setExpandedIdx(null);
   }, [activeClientId]);
 
   useEffect(() => {
@@ -173,7 +179,20 @@ export function VirtualAgentDialog({
       });
       const data = await response.json();
       // Sin análisis del ambiente activo, no se conserva el de otro cliente.
-      setSavedAnalysis(response.ok && data?.analyses?.length > 0 ? data.analyses[0] : null);
+      const latest = response.ok && data?.analyses?.length > 0 ? data.analyses[0] : null;
+      setSavedAnalysis(latest);
+      // Mini-fichas guardadas con el análisis (analysis_data.competitor_profiles):
+      // al recargar vuelven completas, no solo el nombre. Sin fichas guardadas
+      // se deja lo que precargue el perfil de empresa.
+      const savedProfiles = latest?.analysis_data?.competitor_profiles;
+      if (Array.isArray(savedProfiles) && savedProfiles.length > 0) {
+        setCompetitorProfiles(savedProfiles.map((c: any) => ({
+          name: String(c?.name || ''),
+          handle: String(c?.handle || ''),
+          platforms: Array.isArray(c?.platforms) ? c.platforms.join(', ') : String(c?.platforms || ''),
+          notes: String(c?.notes || ''),
+        })));
+      }
     } catch (e) { console.error('Error cargando análisis:', e); }
   };
 
@@ -201,9 +220,12 @@ export function VirtualAgentDialog({
           tone: p.tono_marca || 'Profesional',
         });
         // Las fichas se precargan solo con el nombre guardado; el usuario
-        // completa redes y "qué hace bien" antes de analizar.
-        setCompetitorProfiles(
-          savedNames.map((n: string) => ({ name: n, handle: '', platforms: '', notes: '' }))
+        // completa redes y "qué hace bien" antes de analizar. Si el último
+        // análisis ya restauró fichas completas, no se pisan con nombre-solo.
+        setCompetitorProfiles((prev: CompetitorProfile[]) =>
+          prev.some((c) => c.handle.trim() || c.platforms.trim() || c.notes.trim())
+            ? prev
+            : savedNames.map((n: string) => ({ name: n, handle: '', platforms: '', notes: '' }))
         );
       }
     } catch (e) { /* sin perfil guardado, el análisis lo indicará */ }
@@ -228,8 +250,9 @@ export function VirtualAgentDialog({
       const data = await response.json();
       if (response.ok && data.analysis) {
         setSavedAnalysis(data.analysis);
-        setBusinessForm({ business_name: '', category: '', description: '', target_audience: '', competitors: '', brand_colors: '#0a1931, #00d4ff', tone: 'Profesional' });
-        setCompetitorProfiles([]);
+        // Las mini-fichas se conservan (quedan guardadas en el análisis y
+        // sirven para re-analizar sin reescribirlas).
+        setBusinessForm({ business_name: '', category: '', description: '', target_audience: '', competitors: competitorNames().join(', '), brand_colors: '#0a1931, #00d4ff', tone: 'Profesional' });
         setActiveTab('plans');
       } else {
         alert(data.error || 'El análisis no se guardó. Inténtalo de nuevo.');
@@ -424,6 +447,36 @@ export function VirtualAgentDialog({
     setPosts((prev) => prev.map((p) => ({ ...p, approved: value })));
   const updatePost = (idx: number, patch: Record<string, any>) =>
     setPosts((prev) => prev.map((p, i) => (i === idx ? { ...p, ...patch } : p)));
+
+  // Hashtag tal como se publicaría: cada etiqueta con su '#'.
+  const formatHashtag = (post: any): string => {
+    const raw = Array.isArray(post?.hashtag) ? post.hashtag.join(' ') : String(post?.hashtag || '');
+    return raw.split(/\s+/).map((t: string) => t.trim()).filter(Boolean)
+      .map((t: string) => (t.startsWith('#') ? t : `#${t}`)).join(' ');
+  };
+  // Texto listo para publicar: copy + hashtag (si no va ya dentro del copy).
+  const postText = (post: any): string => {
+    const copy = String(post?.descripcion || '').trim();
+    const tags = formatHashtag(post);
+    if (!tags || copy.includes(tags)) return copy;
+    return copy ? `${copy}\n\n${tags}` : tags;
+  };
+  const copyPost = async (post: any, idx: number) => {
+    const text = postText(post);
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      // Respaldo para contextos sin Clipboard API (http, permisos).
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+    setCopiedIdx(idx);
+    window.setTimeout(() => setCopiedIdx((cur: number | null) => (cur === idx ? null : cur)), 2000);
+  };
 
   if (!open) return null;
 
@@ -637,6 +690,7 @@ export function VirtualAgentDialog({
                         <div className="flex-1 min-w-0">
                           <h4 className="text-sm font-semibold text-white">{post.titulo}</h4>
                           <textarea value={post.descripcion || ''} onChange={(e) => updatePost(idx, { descripcion: e.target.value })} rows={3} placeholder="Copy de la publicación (editable antes de aprobar)" className="mt-1 w-full rounded-lg border border-white/10 bg-[#0a1931] px-2.5 py-1.5 text-xs text-slate-200 placeholder:text-slate-500 resize-y" disabled={saving} />
+                          <input type="text" value={Array.isArray(post.hashtag) ? post.hashtag.join(' ') : post.hashtag || ''} onChange={(e: ChangeEvent<HTMLInputElement>) => updatePost(idx, { hashtag: e.target.value })} placeholder="Hashtags (ej. #oferta #negocio)" className="mt-1.5 w-full rounded-lg border border-white/10 bg-[#0a1931] px-2.5 py-1.5 text-xs text-cyan-200 placeholder:text-slate-500" disabled={saving} />
                           <div className="flex flex-wrap items-center gap-2 mt-2 text-xs text-slate-500">
                             <label className="flex items-center gap-1">
                               📅
@@ -658,14 +712,28 @@ export function VirtualAgentDialog({
                           </div>
                         </div>
                         <div className="flex flex-col gap-1">
-                          <button className="flex items-center gap-1 px-2 py-0.5 text-xs rounded bg-slate-800/40 text-slate-300 hover:bg-slate-700/40">
+                          <button type="button" onClick={() => setExpandedIdx(expandedIdx === idx ? null : idx)} className="flex items-center gap-1 px-2 py-0.5 text-xs rounded bg-slate-800/40 text-slate-300 hover:bg-slate-700/40">
                             <ExternalLink className="h-3 w-3" />
-                            Ver
+                            {expandedIdx === idx ? 'Ocultar' : 'Ver'}
                           </button>
                         </div>
                       </div>
+                      {expandedIdx === idx && (
+                        <div className="mt-3 rounded-lg border border-white/10 bg-[#0a1931] p-3">
+                          <p className="text-[11px] uppercase tracking-wide text-slate-500">Vista previa — así quedaría publicada</p>
+                          {post.imagen_url && (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img src={post.imagen_url} alt={post.titulo || 'Imagen de la publicación'} className="mt-2 max-h-48 w-auto rounded-lg" />
+                          )}
+                          <p className="mt-2 whitespace-pre-wrap text-sm text-slate-100">{postText(post) || '(sin copy)'}</p>
+                          <p className="mt-2 text-xs text-slate-500">{post.fecha_posteo || post.date || ''} {post.hora_sugerida || ''} · {platform}{post.tipo ? ` · ${post.tipo}` : ''}</p>
+                        </div>
+                      )}
                       <div className="mt-3 pt-3 border-t border-white/5">
-                        <button onClick={() => {}} className="flex items-center gap-1 text-xs text-slate-400 hover:text-cyan-400"><Copy className="h-3 w-3" /> Copiar</button>
+                        <button type="button" onClick={() => copyPost(post, idx)} className="flex items-center gap-1 text-xs text-slate-400 hover:text-cyan-400">
+                          {copiedIdx === idx ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                          {copiedIdx === idx ? 'Copiado' : 'Copiar'}
+                        </button>
                       </div>
                     </div>
                   );
