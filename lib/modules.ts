@@ -36,6 +36,7 @@ const MODULE_BY_PATH: Array<{ prefix: string; module: string; exact?: boolean }>
   { prefix: '/dashboard/settings', module: 'settings', exact: true },
   { prefix: '/dashboard/clients', module: 'clients', exact: true },
   { prefix: '/dashboard/contacts', module: 'contacts', exact: true },
+  { prefix: '/dashboard/prospecting', module: 'contacts', exact: true },
   { prefix: '/dashboard/forms', module: 'forms', exact: true },
   { prefix: '/dashboard/tracking', module: 'tracking', exact: true },
   { prefix: '/dashboard/social-accounts', module: 'social', exact: true },
