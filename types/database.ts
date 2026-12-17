@@ -26,7 +26,7 @@ export interface Contact {
   client_id: string;
   first_name: string;
   last_name: string | null;
-  email: string;
+  email: string | null;
   phone: string | null;
   data?: Record<string, any>;
   mail_state?: string;

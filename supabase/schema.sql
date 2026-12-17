@@ -43,7 +43,7 @@ create table if not exists contacts (
   id uuid primary key default uuid_generate_v4(),
   first_name text not null,
   last_name text,
-  email text not null,
+  email text,
   phone text,
   created_at timestamp with time zone default timezone('utc'::text, now()) not null
 );
@@ -56,16 +56,14 @@ alter table contacts alter column client_id set not null;
 -- Datos adicionales del contacto (campos personalizados de los formularios)
 alter table contacts add column if not exists data jsonb not null default '{}'::jsonb;
 
--- Ajustar constraint único a (client_id, email)
+-- Email opcional (prospectos con solo teléfono). La unicidad por cliente
+-- aplica solo cuando hay email: índice único parcial.
+alter table contacts alter column email drop not null;
 alter table contacts drop constraint if exists contacts_email_key;
-do $$
-begin
-  if not exists (
-    select 1 from pg_constraint where conname = 'contacts_client_id_email_key'
-  ) then
-    alter table contacts add constraint contacts_client_id_email_key unique (client_id, email);
-  end if;
-end $$;
+alter table contacts drop constraint if exists contacts_client_id_email_key;
+create unique index if not exists contacts_client_id_email_unique_idx
+  on contacts (client_id, email)
+  where email is not null;
 
 -- 6. MIGRAR O CREAR DEALS
 create table if not exists deals (

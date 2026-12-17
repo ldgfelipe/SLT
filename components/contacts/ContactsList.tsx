@@ -157,7 +157,9 @@ export function ContactsList({ contacts, clients, activeClientId }: ContactsList
                     <td className="px-5 py-4 text-slate-600 dark:text-slate-400">
                       <span className="flex items-center gap-1.5">
                         <Mail className="w-3.5 h-3.5 text-slate-400" />
-                        {contact.email}
+                        {contact.email || (
+                          <span className="text-slate-400 italic text-xs">Sin correo</span>
+                        )}
                       </span>
                     </td>
                     <td className="px-5 py-4 text-slate-600 dark:text-slate-400">

@@ -61,9 +61,10 @@ function normalizeWebsite(website: string | null): string {
 /**
  * Guarda prospectos elegidos como contactos del ambiente activo.
  *
- * Límite conocido sin migración: `contacts.email` es NOT NULL y único por
- * (client_id, email), así que solo se guardan prospectos con email. Los que
- * no traen email se reportan como omitidos, no se inventa un correo.
+ * Requiere la migración 20261217_contacts_email_nullable.sql aplicada en
+ * Supabase para guardar prospectos con teléfono pero sin email (email nulo).
+ * Si la migración aún no se aplica, esos prospectos fallan con un error
+ * claro y los que traen email se guardan igual. No se inventa un correo.
  */
 export async function saveProspects(input: {
   clientId: string;
@@ -75,7 +76,7 @@ export async function saveProspects(input: {
   error?: string;
   saved?: number;
   duplicates?: number;
-  skippedNoEmail?: number;
+  skippedNoContact?: number;
   total?: number;
   errors?: string[];
 }> {
@@ -123,19 +124,20 @@ export async function saveProspects(input: {
 
     let saved = 0;
     let duplicates = 0;
-    let skippedNoEmail = 0;
+    let skippedNoContact = 0;
     const errors: string[] = [];
 
     for (const prospect of prospects) {
-      const email = (prospect.email || '').trim().toLowerCase();
-      if (!email || !EMAIL_RE.test(email)) {
-        skippedNoEmail += 1;
+      const rawEmail = (prospect.email || '').trim().toLowerCase();
+      const email = rawEmail && EMAIL_RE.test(rawEmail) ? rawEmail : null;
+      const phone = normalizePhone(prospect.phone);
+      if (!email && !phone) {
+        skippedNoContact += 1;
         continue;
       }
-      const phone = normalizePhone(prospect.phone);
       const website = normalizeWebsite(prospect.website);
       if (
-        existingEmails.has(email) ||
+        (email && existingEmails.has(email)) ||
         existingOsmIds.has(prospect.osmId) ||
         (phone && existingPhones.has(phone)) ||
         (website && existingWebsites.has(website))
@@ -170,12 +172,16 @@ export async function saveProspects(input: {
       if (error) {
         // La unicidad (client_id, email) también cuenta como duplicado.
         if (error.code === '23505') duplicates += 1;
-        else errors.push(`${prospect.name}: ${error.message}`);
+        else if (error.code === '23502' && !email) {
+          errors.push(
+            `${prospect.name}: falta aplicar en Supabase la migración 20261217_contacts_email_nullable.sql para guardar prospectos sin correo.`
+          );
+        } else errors.push(`${prospect.name}: ${error.message}`);
         continue;
       }
 
       saved += 1;
-      existingEmails.add(email);
+      if (email) existingEmails.add(email);
       existingOsmIds.add(prospect.osmId);
       if (phone) existingPhones.add(phone);
       if (website) existingWebsites.add(website);
@@ -185,13 +191,13 @@ export async function saveProspects(input: {
     revalidatePath('/dashboard/prospecting');
 
     if (saved === 0 && errors.length > 0) {
-      return { success: false, error: errors[0], saved, duplicates, skippedNoEmail, total: prospects.length, errors };
+      return { success: false, error: errors[0], saved, duplicates, skippedNoContact, total: prospects.length, errors };
     }
     return {
       success: true,
       saved,
       duplicates,
-      skippedNoEmail,
+      skippedNoContact,
       total: prospects.length,
       errors,
     };

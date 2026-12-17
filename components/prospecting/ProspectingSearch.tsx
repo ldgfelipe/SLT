@@ -25,8 +25,8 @@ export function ProspectingSearch({ clientId }: { clientId: string }) {
     () => PROSPECT_CATEGORIES.find((c) => c.key === categoryKey),
     [categoryKey]
   );
-  const withEmail = useMemo(
-    () => (results || []).filter((p) => p.email),
+  const saveable = useMemo(
+    () => (results || []).filter((p) => p.email || p.phone),
     [results]
   );
 
@@ -48,7 +48,7 @@ export function ProspectingSearch({ clientId }: { clientId: string }) {
       }
       setResults(res.result.prospects);
       setSelected(
-        new Set(res.result.prospects.filter((p) => p.email).map((p) => p.osmId))
+        new Set(res.result.prospects.filter((p) => p.email || p.phone).map((p) => p.osmId))
       );
       setSourceNote(
         res.result.source === 'nominatim-fallback'
@@ -86,9 +86,9 @@ export function ProspectingSearch({ clientId }: { clientId: string }) {
       }
       const parts = [`${res.saved ?? 0} prospecto(s) guardado(s) en Contactos.`];
       if (res.duplicates) parts.push(`${res.duplicates} duplicado(s) omitido(s).`);
-      if (res.skippedNoEmail) {
+      if (res.skippedNoContact) {
         parts.push(
-          `${res.skippedNoEmail} sin email no se guardaron (el contacto requiere email).`
+          `${res.skippedNoContact} sin email ni teléfono no se guardaron.`
         );
       }
       if (res.errors?.length) parts.push(`Errores: ${res.errors.join(' | ')}`);
@@ -163,16 +163,16 @@ export function ProspectingSearch({ clientId }: { clientId: string }) {
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-sm text-slate-500">
-              {results.length} negocio(s) encontrado(s), {withEmail.length} con email
-              guardable. {sourceNote}
+              {results.length} negocio(s) encontrado(s), {saveable.length} guardable(s)
+              (con email o teléfono). {sourceNote}
             </p>
             <div className="flex gap-2">
               <button
                 type="button"
                 className="text-xs px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700"
-                onClick={() => setSelected(new Set(withEmail.map((p) => p.osmId)))}
+                onClick={() => setSelected(new Set(saveable.map((p) => p.osmId)))}
               >
-                Marcar con email
+                Marcar guardables
               </button>
               <button
                 type="button"
@@ -206,7 +206,7 @@ export function ProspectingSearch({ clientId }: { clientId: string }) {
                   type="checkbox"
                   className="mt-1"
                   checked={selected.has(p.osmId)}
-                  disabled={!p.email}
+                  disabled={!p.email && !p.phone}
                   onChange={() => toggle(p.osmId)}
                   aria-label={`Elegir ${p.name}`}
                 />
@@ -227,9 +227,13 @@ export function ProspectingSearch({ clientId }: { clientId: string }) {
                       <span className="inline-flex items-center gap-1">
                         <Mail className="w-3 h-3" /> {p.email}
                       </span>
+                    ) : p.phone ? (
+                      <span className="text-amber-600 dark:text-amber-400">
+                        Sin email: se guarda con teléfono
+                      </span>
                     ) : (
                       <span className="text-amber-600 dark:text-amber-400">
-                        Sin email: no se puede guardar como contacto todavía
+                        Sin email ni teléfono: no se puede guardar
                       </span>
                     )}
                     {p.website && (

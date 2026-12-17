@@ -133,7 +133,9 @@ export async function copyContacts(
       .eq('client_id', targetClientId);
 
     const existingEmails = new Set(
-      (existing || []).map((row) => String(row.email || '').toLowerCase())
+      (existing || [])
+        .map((row) => String(row.email || '').toLowerCase())
+        .filter(Boolean)
     );
 
     let copied = 0;
@@ -143,7 +145,7 @@ export async function copyContacts(
     for (const row of rows) {
       const email = String(row.email || '').toLowerCase();
 
-      if (existingEmails.has(email)) {
+      if (email && existingEmails.has(email)) {
         skipped += 1;
         continue;
       }
@@ -167,11 +169,11 @@ export async function copyContacts(
       });
 
       if (error) {
-        failures.push(`${row.email}: ${error.message}`);
+        failures.push(`${row.email || row.first_name || row.phone || row.id}: ${error.message}`);
         continue;
       }
 
-      existingEmails.add(email);
+      if (email) existingEmails.add(email);
       copied += 1;
     }
 
