@@ -55,6 +55,19 @@ export async function getCurrentUser(): Promise<AppUser | null> {
 
     return appUser;
   } catch (err) {
+    // Con cacheComponents, durante el prerender/prefetch cookies() rechaza con
+    // HANGING_PROMISE_REJECTION: es la señal de Next de que la ruta es dinámica,
+    // no un error de sesión. Hay que relanzarla para que Next marque la ruta
+    // como dinámica; atraparla aquí la convertía en ruido en los logs de
+    // Vercel (cientos de errores por semana) y en un usuario nulo en el shell.
+    if (
+      err &&
+      typeof err === 'object' &&
+      'digest' in err &&
+      (err as { digest?: string }).digest === 'HANGING_PROMISE_REJECTION'
+    ) {
+      throw err;
+    }
     console.error('[getCurrentUser] error:', err);
     return null;
   }

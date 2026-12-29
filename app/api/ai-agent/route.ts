@@ -5,22 +5,26 @@ import { canAccessClient } from '@/lib/growth/access';
 import type { SocialProvider } from '@/types/database';
 import { getSettings } from '@/lib/app/settings';
 
-// Modelos :free verificados hoy (2026-12-16) en el catálogo oficial de
+// Modelos :free verificados hoy (2026-12-26) en el catálogo oficial de
 // OpenRouter (https://openrouter.ai/api/v1/models): precio $0, endpoint
 // /chat/completions y response_format (JSON). El catálogo rota cada pocas
 // semanas: si un modelo deja de existir, su llamada devuelve 404 y se pasa
 // al siguiente de la lista. Excluidos a propósito:
-// - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free (no soporta
-//   response_format, así que rechazaría el pedido de JSON).
+// - nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free,
+//   nvidia/nemotron-3.5-lightning:free y
+//   nvidia/nemotron-3-ultra-550b-a55b:free (ya no anuncian
+//   response_format, así que rechazarían el pedido de JSON; los dos
+//   últimos salieron de la rotación el 2026-12-26).
 // - scaledown/toolcall:free (solo tool calls, no devuelve texto).
-// - ~recursive/flint-latest:free (alias de recursive/flint-v1.1:free).
+// - ~recursive/flint-latest:free y ~z-ai/glm-latest:free (alias de
+//   modelos ya incluidos).
 const FREE_MODEL_ROTATION: string[] = [
   'google/gemma-4-31b-it:free',
   'google/gemma-4-26b-a4b-it:free',
   'z-ai/glm-5.3:free',
+  'prime-intellect/intellect-4:free',
+  'particle-ai/particle-1:free',
   'nvidia/nemotron-3.5-super-vl:free',
-  'nvidia/nemotron-3.5-lightning:free',
-  'nvidia/nemotron-3-ultra-550b-a55b:free',
   'recursive/flint-v1.1:free',
   'liquid/lfm-3-1.7b:free',
   'openrouter/free',

@@ -448,6 +448,24 @@ export function VirtualAgentDialog({
   const updatePost = (idx: number, patch: Record<string, any>) =>
     setPosts((prev) => prev.map((p, i) => (i === idx ? { ...p, ...patch } : p)));
 
+  // Análisis guardado, para revisarlo ANTES de generar el plan: vive en
+  // savedAnalysis.analysis_data (key_messages, insights, differentiation,
+  // competitor_analysis). Se lee con defensas porque análisis viejos
+  // pueden no traer todas las claves.
+  const analysisData: any = savedAnalysis?.analysis_data || {};
+  const analysisList = (value: any): string[] =>
+    Array.isArray(value)
+      ? value.map((v: any) => String(v ?? '').trim()).filter(Boolean)
+      : [];
+  const competitorAnalysis: any[] = Array.isArray(analysisData.competitor_analysis)
+    ? analysisData.competitor_analysis
+    : [];
+  const hasAnalysisReview =
+    analysisList(analysisData.key_messages).length > 0 ||
+    analysisList(analysisData.insights).length > 0 ||
+    analysisList(analysisData.differentiation).length > 0 ||
+    competitorAnalysis.length > 0;
+
   // Hashtag tal como se publicaría: cada etiqueta con su '#'.
   const formatHashtag = (post: any): string => {
     const raw = Array.isArray(post?.hashtag) ? post.hashtag.join(' ') : String(post?.hashtag || '');
@@ -609,6 +627,60 @@ export function VirtualAgentDialog({
             <div className="space-y-6">
               <h3 className="text-lg font-semibold text-white mb-2">2. Generar Plan de Contenido</h3>
               <p className="text-sm text-slate-400 mb-4">Basado en el análisis de: <strong>{savedAnalysis.business_name}</strong></p>
+              {hasAnalysisReview && (
+                <div className="rounded-xl border border-white/10 bg-[#0c1f3d] p-4 space-y-4">
+                  <h4 className="text-sm font-semibold text-white">Revisa el análisis antes de generar el plan</h4>
+                  {analysisList(analysisData.key_messages).length > 0 && (
+                    <div>
+                      <p className="text-xs font-semibold uppercase text-slate-400 mb-1">Mensajes clave</p>
+                      <ul className="list-disc pl-5 space-y-1 text-sm text-slate-300">
+                        {analysisList(analysisData.key_messages).map((item, i) => (
+                          <li key={i}>{item}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {analysisList(analysisData.insights).length > 0 && (
+                    <div>
+                      <p className="text-xs font-semibold uppercase text-slate-400 mb-1">Recomendaciones</p>
+                      <ul className="list-disc pl-5 space-y-1 text-sm text-slate-300">
+                        {analysisList(analysisData.insights).map((item, i) => (
+                          <li key={i}>{item}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {analysisList(analysisData.differentiation).length > 0 && (
+                    <div>
+                      <p className="text-xs font-semibold uppercase text-slate-400 mb-1">Cómo diferenciarte</p>
+                      <ul className="list-disc pl-5 space-y-1 text-sm text-slate-300">
+                        {analysisList(analysisData.differentiation).map((item, i) => (
+                          <li key={i}>{item}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {competitorAnalysis.length > 0 && (
+                    <div>
+                      <p className="text-xs font-semibold uppercase text-slate-400 mb-1">Competencia</p>
+                      <div className="space-y-3">
+                        {competitorAnalysis.map((comp: any, i: number) => (
+                          <div key={i} className="rounded-lg border border-white/10 bg-[#0a1931] p-3">
+                            <p className="text-sm font-medium text-white">{String(comp?.name || comp?.handle || 'Competidor')}</p>
+                            {analysisList(comp?.what_works).length > 0 && (
+                              <p className="text-sm text-slate-300 mt-1">Qué le funciona: {analysisList(comp.what_works).join(' · ')}</p>
+                            )}
+                            {analysisList(comp?.opportunities).length > 0 && (
+                              <p className="text-sm text-slate-300 mt-1">Oportunidades: {analysisList(comp.opportunities).join(' · ')}</p>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  <p className="text-xs text-slate-500">Si algo no te convence, vuelve a la pestaña Análisis, ajusta los datos o las mini-fichas y re-analiza antes de generar el plan.</p>
+                </div>
+              )}
               <div className="grid gap-4">
                 <div>
                   <label className="block text-xs font-semibold uppercase text-slate-400 mb-1">Nombre del plan</label>

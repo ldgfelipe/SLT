@@ -4,7 +4,8 @@ import React, { useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { searchProspects, saveProspects } from '@/app/actions/prospecting';
 import { PROSPECT_CATEGORIES, type Prospect } from '@/lib/prospecting/osm';
-import { Search, Loader2, MapPin, Phone, Globe, Mail, Clock } from 'lucide-react';
+import { Search, Loader2, MapPin, Phone, Globe, Mail, Clock, MessageCircle } from 'lucide-react';
+import { whatsappLink } from '@/lib/contact/whatsapp';
 
 const inputClass =
   'w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-transparent focus:ring-2 focus:ring-indigo-500 focus:outline-none';
@@ -12,6 +13,10 @@ const inputClass =
 export function ProspectingSearch({ clientId }: { clientId: string }) {
   const router = useRouter();
   const [categoryKey, setCategoryKey] = useState(PROSPECT_CATEGORIES[0].key);
+  const [categoryFilter, setCategoryFilter] = useState('');
+  const [whatsappMessage, setWhatsappMessage] = useState(
+    'Hola, {negocio}. Les escribo de una agencia de marketing. ¿Les puedo compartir una idea breve para conseguir más clientes?'
+  );
   const [locality, setLocality] = useState('');
   const [radiusKm, setRadiusKm] = useState(10);
   const [results, setResults] = useState<Prospect[] | null>(null);
@@ -25,6 +30,22 @@ export function ProspectingSearch({ clientId }: { clientId: string }) {
     () => PROSPECT_CATEGORIES.find((c) => c.key === categoryKey),
     [categoryKey]
   );
+  const categoryGroups = useMemo(() => {
+    const q = categoryFilter.trim().toLowerCase();
+    const filtered = q
+      ? PROSPECT_CATEGORIES.filter(
+          (c) =>
+            c.label.toLowerCase().includes(q) || c.group.toLowerCase().includes(q)
+        )
+      : PROSPECT_CATEGORIES;
+    const groups = new Map<string, typeof filtered>();
+    for (const c of filtered) {
+      const list = groups.get(c.group) || [];
+      list.push(c);
+      groups.set(c.group, list);
+    }
+    return Array.from(groups.entries());
+  }, [categoryFilter]);
   const saveable = useMemo(
     () => (results || []).filter((p) => p.email || p.phone),
     [results]
@@ -104,18 +125,35 @@ export function ProspectingSearch({ clientId }: { clientId: string }) {
         className="grid gap-3 sm:grid-cols-[1fr_1fr_120px_auto] items-end rounded-xl border border-slate-200 dark:border-slate-800 p-4"
       >
         <label className="block">
-          <span className="text-xs font-medium text-slate-500">Giro</span>
+          <span className="text-xs font-medium text-slate-500">
+            Giro ({PROSPECT_CATEGORIES.length} categorías)
+          </span>
+          <input
+            className={`${inputClass} mb-1`}
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value)}
+            placeholder="Filtrar giro… ej. taller, farmacia, hotel"
+          />
           <select
             className={inputClass}
             value={categoryKey}
             onChange={(e) => setCategoryKey(e.target.value)}
           >
-            {PROSPECT_CATEGORIES.map((c) => (
-              <option key={c.key} value={c.key}>
-                {c.label}
-              </option>
+            {categoryGroups.map(([group, categories]) => (
+              <optgroup key={group} label={group}>
+                {categories.map((c) => (
+                  <option key={c.key} value={c.key}>
+                    {c.label}
+                  </option>
+                ))}
+              </optgroup>
             ))}
           </select>
+          {categoryGroups.length === 0 && (
+            <span className="text-xs text-amber-600 dark:text-amber-400">
+              Ningún giro coincide con el filtro.
+            </span>
+          )}
         </label>
         <label className="block">
           <span className="text-xs font-medium text-slate-500">Localidad / ciudad</span>
@@ -158,6 +196,22 @@ export function ProspectingSearch({ clientId }: { clientId: string }) {
           {message}
         </div>
       )}
+
+      <label className="block rounded-xl border border-slate-200 dark:border-slate-800 p-4">
+        <span className="text-xs font-medium text-slate-500">
+          Mensaje de WhatsApp (editable; {'{negocio}'} se reemplaza por el nombre)
+        </span>
+        <textarea
+          className={`${inputClass} mt-1`}
+          rows={2}
+          value={whatsappMessage}
+          onChange={(e) => setWhatsappMessage(e.target.value)}
+        />
+        <span className="text-xs text-slate-400">
+          El botón abre WhatsApp con el mensaje listo; nada se envía hasta que tú
+          des enviar.
+        </span>
+      </label>
 
       {results !== null && (
         <div className="space-y-3">
@@ -223,6 +277,27 @@ export function ProspectingSearch({ clientId }: { clientId: string }) {
                         <Phone className="w-3 h-3" /> {p.phone}
                       </span>
                     )}
+                    {p.phone &&
+                      whatsappLink(
+                        p.phone,
+                        p.name,
+                        whatsappMessage.split('{negocio}').join(p.name)
+                      ) && (
+                        <a
+                          href={
+                            whatsappLink(
+                              p.phone,
+                              p.name,
+                              whatsappMessage.split('{negocio}').join(p.name)
+                            ) as string
+                          }
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2 py-0.5 font-medium text-white hover:bg-emerald-700"
+                        >
+                          <MessageCircle className="w-3 h-3" /> WhatsApp
+                        </a>
+                      )}
                     {p.email ? (
                       <span className="inline-flex items-center gap-1">
                         <Mail className="w-3 h-3" /> {p.email}

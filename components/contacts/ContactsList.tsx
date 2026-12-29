@@ -7,7 +7,8 @@ import { LeadDetailDrawer } from '@/components/lead/LeadDetailDrawer';
 import { getExternalContactData } from '@/lib/attribution';
 import { Contact, Client } from '@/types/database';
 import { CopyContactsDialog } from './CopyContactsDialog';
-import { Eye, Mail, Phone, Trash2, User, Copy, CheckSquare2, Square } from 'lucide-react';
+import { Eye, Mail, Phone, Trash2, User, Copy, CheckSquare2, Square, MessageCircle } from 'lucide-react';
+import { whatsappLink } from '@/lib/contact/whatsapp';
 
 interface ContactsListProps {
   contacts: Contact[];
@@ -167,6 +168,25 @@ export function ContactsList({ contacts, clients, activeClientId }: ContactsList
                         <span className="flex items-center gap-1.5">
                           <Phone className="w-3.5 h-3.5 text-slate-400" />
                           {contact.phone}
+                          {whatsappLink(
+                            contact.phone,
+                            `${contact.first_name} ${contact.last_name || ''}`.trim()
+                          ) && (
+                            <a
+                              href={
+                                whatsappLink(
+                                  contact.phone,
+                                  `${contact.first_name} ${contact.last_name || ''}`.trim()
+                                ) as string
+                              }
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title="Abrir WhatsApp con mensaje precargado"
+                              className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2 py-0.5 text-xs font-medium text-white hover:bg-emerald-700"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
+                            </a>
+                          )}
                         </span>
                       ) : (
                         <span className="text-slate-400 italic text-xs">Sin teléfono</span>

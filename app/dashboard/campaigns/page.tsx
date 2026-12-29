@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { getCurrentUser } from '@/app/actions/auth';
 import { getSupabaseAdmin } from '@/lib/supabase/admin';
+import { allowedClientIds } from '@/lib/growth/access';
 import { CampaignsSyncButton } from '@/components/growth/CampaignsSyncButton';
 import {
   CampaignsTable,
@@ -60,22 +61,29 @@ export default async function CampaignsPage() {
     const supabase = getSupabaseAdmin();
 
     let clientQuery = supabase.from('clients').select('*').order('name');
-    if (currentUser.role === 'client_admin' && currentUser.client_id) {
-      clientQuery = clientQuery.eq('id', currentUser.client_id);
+    // Root ve todos; client_admin y collaborator solo sus ambientes
+    // habilitados (antes un colaborador veía todos los clientes).
+    if (currentUser.role !== 'root') {
+      const allowed = allowedClientIds(currentUser);
+      clientQuery = clientQuery.in(
+        'id',
+        allowed.length > 0 ? allowed : ['00000000-0000-0000-0000-000000000000']
+      );
     }
 
     const { data: clientsData } = await clientQuery;
     clients = (clientsData || []) as Client[];
 
     if (clients.length > 0) {
-      if (currentUser.role === 'client_admin' && currentUser.client_id) {
-        activeClientId = currentUser.client_id;
-      } else if (
+      if (
         !activeClientId ||
         !clients.some((client) => client.id === activeClientId)
       ) {
         activeClientId = clients[0].id;
       }
+    } else {
+      // Sin ambientes habilitados no hay cliente activo (la cookie no manda).
+      activeClientId = '';
     }
 
     if (activeClientId) {
