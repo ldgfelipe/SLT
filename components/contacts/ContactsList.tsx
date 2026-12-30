@@ -7,16 +7,26 @@ import { LeadDetailDrawer } from '@/components/lead/LeadDetailDrawer';
 import { getExternalContactData } from '@/lib/attribution';
 import { Contact, Client } from '@/types/database';
 import { CopyContactsDialog } from './CopyContactsDialog';
-import { Eye, Mail, Phone, Trash2, User, Copy, CheckSquare2, Square, MessageCircle } from 'lucide-react';
+import { Eye, Mail, Phone, Trash2, User, Copy, CheckSquare2, Square, MessageCircle, ChevronLeft, ChevronRight } from 'lucide-react';
 import { whatsappLink } from '@/lib/contact/whatsapp';
 
 interface ContactsListProps {
   contacts: Contact[];
   clients: Client[];
   activeClientId?: string;
+  page?: number;
+  pageSize?: number;
+  total?: number;
 }
 
-export function ContactsList({ contacts, clients, activeClientId }: ContactsListProps) {
+export function ContactsList({
+  contacts,
+  clients,
+  activeClientId,
+  page = 1,
+  pageSize = 25,
+  total,
+}: ContactsListProps) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [selectedContactId, setSelectedContactId] = useState<string | null>(null);
@@ -24,6 +34,15 @@ export function ContactsList({ contacts, clients, activeClientId }: ContactsList
   const [copyOpen, setCopyOpen] = useState(false);
 
   const allSelected = contacts.length > 0 && selectedIds.size === contacts.length;
+
+  const totalContacts = total ?? contacts.length;
+  const totalPages = Math.max(1, Math.ceil(totalContacts / pageSize));
+  const rangeFrom = totalContacts === 0 ? 0 : (page - 1) * pageSize + 1;
+  const rangeTo = Math.min(totalContacts, (page - 1) * pageSize + contacts.length);
+  const goToPage = (nextPage: number) => {
+    const target = Math.min(Math.max(1, nextPage), totalPages);
+    router.push(`/dashboard/contacts?page=${target}`);
+  };
 
   const toggleOne = (id: string) => {
     setSelectedIds((prev) => {
@@ -53,7 +72,7 @@ export function ContactsList({ contacts, clients, activeClientId }: ContactsList
     });
   };
 
-  if (contacts.length === 0) {
+  if (totalContacts === 0) {
     return (
       <div className="p-12 text-center border-2 border-dashed border-slate-200 dark:border-slate-800 rounded-xl">
         <User className="w-10 h-10 text-slate-300 mx-auto mb-3" />
@@ -67,7 +86,7 @@ export function ContactsList({ contacts, clients, activeClientId }: ContactsList
 
   return (
     <>
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-sm">
+      <div className="shrink-0 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-sm">
         {/* Toolbar de selección / copia */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 px-5 py-3">
           <div className="flex items-center gap-3">
@@ -80,7 +99,7 @@ export function ContactsList({ contacts, clients, activeClientId }: ContactsList
               ) : (
                 <Square className="h-4 w-4" />
               )}
-              {allSelected ? 'Quitar selección' : 'Seleccionar todos'}
+              {allSelected ? 'Quitar selección' : 'Seleccionar página'}
             </button>
             <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
               {selectedIds.size} seleccionado(s)
@@ -106,7 +125,7 @@ export function ContactsList({ contacts, clients, activeClientId }: ContactsList
                     type="checkbox"
                     checked={allSelected}
                     onChange={toggleAll}
-                    aria-label="Seleccionar todos"
+                    aria-label="Seleccionar página"
                     className="h-4 w-4 rounded border-slate-300 accent-indigo-600"
                   />
                 </th>
@@ -241,6 +260,29 @@ export function ContactsList({ contacts, clients, activeClientId }: ContactsList
               })}
             </tbody>
           </table>
+        </div>
+
+        {/* Paginación */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 px-5 py-3">
+          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            {rangeFrom}–{rangeTo} de {totalContacts} contacto(s) · Página {page} de {totalPages}
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => goToPage(page - 1)}
+              disabled={page <= 1}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <ChevronLeft className="h-4 w-4" /> Anterior
+            </button>
+            <button
+              onClick={() => goToPage(page + 1)}
+              disabled={page >= totalPages}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              Siguiente <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
         </div>
       </div>
 

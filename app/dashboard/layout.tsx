@@ -81,7 +81,7 @@ export default async function DashboardLayout({
         currentUser={currentUser}
       />
 
-      <main className="flex-1 flex flex-col overflow-hidden relative">
+      <main className="flex min-w-0 flex-1 flex-col overflow-hidden relative">
         {/* Notification Bell */}
         <NotificationBell activeClientId={activeClientId} />
 
