@@ -24,6 +24,8 @@ import {
   RefreshCw,
   ListTree,
   Sparkles,
+  Monitor,
+  Smartphone,
 } from 'lucide-react';
 import {
   continueMailCampaign,
@@ -42,6 +44,7 @@ import {
   type SaveCampaignInput,
 } from '@/app/actions/mail-campaigns';
 import type { MailCampaign } from '@/types/database';
+import { renderTemplate, type ContactForVars } from '@/lib/mail/variables';
 
 interface CampaignsWorkspaceProps {
   clientId: string;
@@ -612,7 +615,7 @@ function CampaignEditor({
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/70 backdrop-blur-sm">
-      <div className="flex h-full w-full max-w-2xl flex-col bg-[#0a1931]">
+      <div className="flex h-full w-full max-w-2xl flex-col bg-[#0a1931] lg:max-w-6xl">
         <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
           <h2 className="flex items-center gap-2 text-base font-bold text-white">
             <Mail className="h-5 w-5 text-[#00d4ff]" />
@@ -623,7 +626,8 @@ function CampaignEditor({
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3">
+        <div className="min-h-0 flex-1 overflow-y-auto lg:flex lg:overflow-hidden">
+        <div className="space-y-3 px-5 py-4 lg:min-w-0 lg:flex-1 lg:overflow-y-auto">
           {error && (
             <div className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
               <AlertCircle className="mt-0.5 h-4 w-4 flex-shrink-0" />
@@ -781,6 +785,18 @@ function CampaignEditor({
           </div>
         </div>
 
+        <aside className="border-t border-white/10 px-5 py-4 lg:w-[460px] lg:shrink-0 lg:overflow-y-auto lg:border-l lg:border-t-0">
+          <MailPreview
+            asunto={asunto}
+            senderName={senderName}
+            senderEmail={senderEmail}
+            html={html}
+            listaName={selectedList?.name || null}
+            estimate={estimate}
+          />
+        </aside>
+        </div>
+
         <div className="border-t border-white/10 px-5 py-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1">
@@ -831,6 +847,138 @@ function CampaignEditor({
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+
+/* ------------------------------------------------------------------ */
+/* Preview en vivo del correo (antes de guardar)                          */
+/* ------------------------------------------------------------------ */
+
+// Contacto de ejemplo: las variables {{...}} se sustituyen igual que al
+// enviar (renderTemplate), pero con estos datos de muestra.
+const PREVIEW_CONTACT: ContactForVars = {
+  first_name: 'María',
+  last_name: 'Ejemplo',
+  email: 'maria@ejemplo.com',
+  phone: '+52 33 1234 5678',
+  data: {
+    empresa: 'Empresa Ejemplo',
+    giro: 'Comercio',
+    cargo: 'Gerente',
+    sitio_web: 'https://ejemplo.com',
+    region: 'Jalisco',
+    fuente: 'Prospección',
+  },
+};
+
+function MailPreview({
+  asunto,
+  senderName,
+  senderEmail,
+  html,
+  listaName,
+  estimate,
+}: {
+  asunto: string;
+  senderName: string;
+  senderEmail: string;
+  html: string;
+  listaName: string | null;
+  estimate: number | null;
+}) {
+  const [device, setDevice] = useState<'desktop' | 'mobile'>('desktop');
+
+  const previewSubject = renderTemplate(asunto, PREVIEW_CONTACT).trim();
+  const previewFromName = renderTemplate(senderName, PREVIEW_CONTACT).trim();
+  const renderedHtml = renderTemplate(html, PREVIEW_CONTACT).trim();
+
+  // Al enviar, el sistema agrega el pie de baja si el HTML no lo trae
+  // (lib/mail/tracking.ts); el preview lo muestra igual, sin enlace real.
+  const hasBaja = /unsubscribe|baja|desuscri|darse de baja/i.test(renderedHtml);
+  const bodyHtml = renderedHtml
+    ? hasBaja
+      ? renderedHtml
+      : `${renderedHtml}<div style="margin-top:24px;padding-top:12px;border-top:1px solid #e2e8f0;font-size:11px;color:#94a3b8;text-align:center;font-family:system-ui,sans-serif">Recibes este correo porque te registraste en nuestro sitio. <a href="#" style="color:#64748b;text-decoration:underline">Darse de baja</a></div>`
+    : '<div style="font-family:system-ui,sans-serif;color:#94a3b8;font-size:14px;padding:32px 24px;text-align:center">El contenido del correo aparecerá aquí mientras escribes.</div>';
+
+  // iframe con sandbox vacío: sin scripts, sin formularios y sin navegación.
+  // La CSP además bloquea todo recurso salvo imágenes, estilos en línea y fuentes.
+  const srcDoc = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: data:; style-src 'unsafe-inline' https:; font-src https: data:"><style>body{margin:0;background:#ffffff}img{max-width:100%;height:auto}</style></head><body>${bodyHtml}</body></html>`;
+
+  return (
+    <div>
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <h3 className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+          <Eye className="h-3.5 w-3.5 text-[#00d4ff]" /> Vista previa en vivo
+        </h3>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setDevice('desktop')}
+            title="Ancho de escritorio"
+            className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-semibold transition ${
+              device === 'desktop'
+                ? 'border-[#00d4ff] bg-[#00d4ff]/10 text-[#00d4ff]'
+                : 'border-white/10 text-slate-500 hover:text-slate-300'
+            }`}
+          >
+            <Monitor className="h-3.5 w-3.5" /> Escritorio
+          </button>
+          <button
+            type="button"
+            onClick={() => setDevice('mobile')}
+            title="Ancho de móvil"
+            className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-semibold transition ${
+              device === 'mobile'
+                ? 'border-[#00d4ff] bg-[#00d4ff]/10 text-[#00d4ff]'
+                : 'border-white/10 text-slate-500 hover:text-slate-300'
+            }`}
+          >
+            <Smartphone className="h-3.5 w-3.5" /> Móvil
+          </button>
+        </div>
+      </div>
+
+      <div
+        className={`mx-auto overflow-hidden rounded-2xl border border-white/10 bg-white shadow-lg transition-all ${
+          device === 'mobile' ? 'max-w-[375px]' : 'max-w-full'
+        }`}
+      >
+        <div className="border-b border-slate-200 bg-slate-50 px-4 py-3 text-left">
+          <p className="truncate text-sm font-bold text-slate-900">
+            {previewSubject || '(sin asunto)'}
+          </p>
+          <p className="mt-1 truncate text-xs text-slate-600">
+            <span className="font-semibold text-slate-800">
+              {previewFromName || 'Remitente'}
+            </span>{' '}
+            &lt;{senderEmail.trim() || 'correo@remitente.com'}&gt;
+          </p>
+          <p className="truncate text-[11px] text-slate-400">
+            Para: María Ejemplo &lt;maria@ejemplo.com&gt;
+          </p>
+        </div>
+        <iframe
+          title="Vista previa del correo"
+          sandbox=""
+          srcDoc={srcDoc}
+          className="block h-[520px] w-full bg-white"
+        />
+      </div>
+
+      <p className="mt-2 text-[10px] leading-relaxed text-slate-500">
+        Se actualiza con cada cambio, antes de guardar. Las variables como{' '}
+        <span className="font-mono">{'{{nombre}}'}</span> y{' '}
+        <span className="font-mono">{'{{empresa}}'}</span> se muestran con datos de
+        ejemplo; al enviar se sustituyen por los de cada destinatario
+        {listaName
+          ? ` de la lista ${listaName}${estimate !== null ? ` (${estimate.toLocaleString('es-MX')} destinatarios estimados)` : ''}`
+          : ''}
+        . El píxel de apertura y la reescritura de clics se agregan al enviar y no se
+        ven aquí.
+      </p>
     </div>
   );
 }
