@@ -4,7 +4,7 @@ import React, { useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { searchProspects, saveProspects } from '@/app/actions/prospecting';
 import { PROSPECT_CATEGORIES, type Prospect } from '@/lib/prospecting/osm';
-import { Search, Loader2, MapPin, Phone, Globe, Mail, Clock, MessageCircle } from 'lucide-react';
+import { Search, Loader2, MapPin, Phone, Globe, Mail, Clock, MessageCircle, Plus, Check } from 'lucide-react';
 import { whatsappLink } from '@/lib/contact/whatsapp';
 
 const inputClass =
@@ -24,6 +24,9 @@ export function ProspectingSearch({ clientId }: { clientId: string }) {
   const [sourceNote, setSourceNote] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [savedIds, setSavedIds] = useState<Set<string>>(new Set());
+  const [existingIds, setExistingIds] = useState<Set<string>>(new Set());
+  const [savingId, setSavingId] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
   const category = useMemo(
@@ -47,8 +50,11 @@ export function ProspectingSearch({ clientId }: { clientId: string }) {
     return Array.from(groups.entries());
   }, [categoryFilter]);
   const saveable = useMemo(
-    () => (results || []).filter((p) => p.email || p.phone),
-    [results]
+    () =>
+      (results || []).filter(
+        (p) => (p.email || p.phone) && !savedIds.has(p.osmId) && !existingIds.has(p.osmId)
+      ),
+    [results, savedIds, existingIds]
   );
 
   const handleSearch = (e: React.FormEvent) => {
@@ -68,6 +74,8 @@ export function ProspectingSearch({ clientId }: { clientId: string }) {
         return;
       }
       setResults(res.result.prospects);
+      setSavedIds(new Set());
+      setExistingIds(new Set());
       setSelected(
         new Set(res.result.prospects.filter((p) => p.email || p.phone).map((p) => p.osmId))
       );
@@ -88,9 +96,62 @@ export function ProspectingSearch({ clientId }: { clientId: string }) {
     });
   };
 
+  const applySaveResult = (
+    res: Awaited<ReturnType<typeof saveProspects>>,
+    single?: Prospect
+  ) => {
+    const newSaved = res.savedIds || [];
+    const newExisting = res.duplicateIds || [];
+    if (newSaved.length) {
+      setSavedIds((prev) => new Set([...prev, ...newSaved]));
+    }
+    if (newExisting.length) {
+      setExistingIds((prev) => new Set([...prev, ...newExisting]));
+    }
+    if (newSaved.length || newExisting.length) {
+      setSelected((prev) => {
+        const next = new Set(prev);
+        newSaved.forEach((id) => next.delete(id));
+        newExisting.forEach((id) => next.delete(id));
+        return next;
+      });
+    }
+    const parts: string[] = [];
+    if (single && newSaved.includes(single.osmId)) {
+      parts.push(`${single.name} se agregó a Contactos.`);
+    } else if (single && newExisting.includes(single.osmId)) {
+      parts.push(`${single.name} ya estaba en Contactos.`);
+    } else {
+      parts.push(`${res.saved ?? 0} prospecto(s) guardado(s) en Contactos.`);
+      if (res.duplicates) {
+        parts.push(`${res.duplicates} ya existía(n) y se omitió(eron), sin detener a los demás.`);
+      }
+    }
+    if (res.skippedNoContact) {
+      parts.push(`${res.skippedNoContact} sin email ni teléfono no se guardaron.`);
+    }
+    if (res.migrationMissing) {
+      parts.push(
+        'Los prospectos sin correo no se pudieron guardar todavía: falta aplicar el SQL de la migración en Supabase (20261217_contacts_email_nullable.sql). Los demás sí se guardaron.'
+      );
+    }
+    const otherErrors = (res.errorItems || []).filter(
+      (e) => !e.message.includes('20261217_contacts_email_nullable')
+    );
+    if (otherErrors.length) {
+      parts.push(
+        `No se pudieron guardar: ${otherErrors.map((e) => `${e.name} (${e.message})`).join(' | ')}`
+      );
+    }
+    setMessage(parts.join(' '));
+    router.refresh();
+  };
+
   const handleSave = () => {
     if (!results) return;
-    const chosen = results.filter((p) => selected.has(p.osmId));
+    const chosen = results.filter(
+      (p) => selected.has(p.osmId) && !savedIds.has(p.osmId) && !existingIds.has(p.osmId)
+    );
     if (chosen.length === 0) return;
     setError(null);
     setMessage(null);
@@ -101,20 +162,36 @@ export function ProspectingSearch({ clientId }: { clientId: string }) {
         locality,
         prospects: chosen,
       });
-      if (!res.success) {
-        setError(res.error || 'No se pudieron guardar los prospectos.');
+      if (!res.success && !(res.savedIds?.length || res.duplicateIds?.length)) {
+        if (res.errorItems?.length || res.migrationMissing) applySaveResult(res);
+        else setError(res.error || 'No se pudieron guardar los prospectos.');
         return;
       }
-      const parts = [`${res.saved ?? 0} prospecto(s) guardado(s) en Contactos.`];
-      if (res.duplicates) parts.push(`${res.duplicates} duplicado(s) omitido(s).`);
-      if (res.skippedNoContact) {
-        parts.push(
-          `${res.skippedNoContact} sin email ni teléfono no se guardaron.`
-        );
+      applySaveResult(res);
+    });
+  };
+
+  const handleSaveOne = (prospect: Prospect) => {
+    setError(null);
+    setMessage(null);
+    setSavingId(prospect.osmId);
+    startTransition(async () => {
+      try {
+        const res = await saveProspects({
+          clientId,
+          categoryLabel: category?.label || categoryKey,
+          locality,
+          prospects: [prospect],
+        });
+        if (!res.success && !(res.savedIds?.length || res.duplicateIds?.length)) {
+          if (res.errorItems?.length || res.migrationMissing) applySaveResult(res, prospect);
+          else setError(res.error || `No se pudo agregar ${prospect.name}.`);
+          return;
+        }
+        applySaveResult(res, prospect);
+      } finally {
+        setSavingId(null);
       }
-      if (res.errors?.length) parts.push(`Errores: ${res.errors.join(' | ')}`);
-      setMessage(parts.join(' '));
-      router.refresh();
     });
   };
 
@@ -260,7 +337,9 @@ export function ProspectingSearch({ clientId }: { clientId: string }) {
                   type="checkbox"
                   className="mt-1"
                   checked={selected.has(p.osmId)}
-                  disabled={!p.email && !p.phone}
+                  disabled={
+                    (!p.email && !p.phone) || savedIds.has(p.osmId) || existingIds.has(p.osmId)
+                  }
                   onChange={() => toggle(p.osmId)}
                   aria-label={`Elegir ${p.name}`}
                 />
@@ -298,6 +377,29 @@ export function ProspectingSearch({ clientId }: { clientId: string }) {
                           <MessageCircle className="w-3 h-3" /> WhatsApp
                         </a>
                       )}
+                    {savedIds.has(p.osmId) ? (
+                      <span className="inline-flex items-center gap-1 rounded-md bg-emerald-100 dark:bg-emerald-900/40 px-2 py-0.5 font-medium text-emerald-700 dark:text-emerald-300">
+                        <Check className="w-3 h-3" /> Agregado
+                      </span>
+                    ) : existingIds.has(p.osmId) ? (
+                      <span className="inline-flex items-center gap-1 rounded-md bg-slate-200 dark:bg-slate-800 px-2 py-0.5 font-medium text-slate-600 dark:text-slate-300">
+                        <Check className="w-3 h-3" /> Ya existe
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isPending || (!p.email && !p.phone)}
+                        onClick={() => handleSaveOne(p)}
+                        className="inline-flex items-center gap-1 rounded-md bg-indigo-600 px-2 py-0.5 font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                      >
+                        {savingId === p.osmId ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <Plus className="w-3 h-3" />
+                        )}
+                        Agregar
+                      </button>
+                    )}
                     {p.email ? (
                       <span className="inline-flex items-center gap-1">
                         <Mail className="w-3 h-3" /> {p.email}
