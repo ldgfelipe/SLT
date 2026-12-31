@@ -3,12 +3,15 @@ import {
   getClientWhatsAppMessage,
   saveClientWhatsAppMessage,
 } from '@/lib/messaging/whatsapp-message';
+import { isMissingSchemaError } from '@/lib/messaging/templates';
+import { NICHOS, nichoFromSector, precisionFromSector } from '@/lib/nichos';
 
 /**
- * Ficha del cliente (nicho y datos del negocio) sin migración: vive en
- * business_profiles, el mismo perfil que lee el Agente IA. Al guardar se
- * FUSIONA con el perfil activo: los campos que la ficha no toca
- * (competidores, diferenciadores, servicios, etc.) se conservan.
+ * Ficha del cliente (nicho y datos del negocio). Fase 1: business_profiles
+ * + mensaje WhatsApp en app_settings. Fase 2 (migración 20261230): nicho
+ * también en columnas de clients y campos extra del perfil con columna.
+ * El código tolera ambos estados: si el SQL aún no se pega en Supabase,
+ * guarda como Fase 1 y reporta phase2Ready=false, sin éxito falso.
  */
 export interface ClientProfileFields {
   sector?: string | null;
@@ -16,7 +19,20 @@ export interface ClientProfileFields {
   publico_objetivo?: string | null;
   tono_marca?: string | null;
   ubicacion?: string | null;
+  brand_colors?: string[] | null;
+  social_platforms?: string[] | null;
+  years_in_activity?: number | null;
+  yearly_revenue?: string | null;
+  number_employees?: number | null;
 }
+
+const PHASE2_PROFILE_COLUMNS = [
+  'brand_colors',
+  'social_platforms',
+  'years_in_activity',
+  'yearly_revenue',
+  'number_employees',
+] as const;
 
 export interface ClientProfileData {
   clientId: string;
@@ -26,6 +42,13 @@ export interface ClientProfileData {
   publicoObjetivo: string;
   tonoMarca: string;
   ubicacion: string;
+  brandColors: string;
+  socialPlatforms: string;
+  yearsInActivity: string;
+  yearlyRevenue: string;
+  numberEmployees: string;
+  /** false = falta pegar el SQL de la Fase 2 en Supabase. */
+  phase2Ready: boolean;
   /** Mensaje de WhatsApp propio del cliente; '' = usa el default. */
   whatsappMessage: string;
 }
@@ -43,13 +66,26 @@ export async function getActiveBusinessProfile(clientId: string): Promise<any | 
   return data || null;
 }
 
+function sectorFromClientColumns(clientRow: any): string {
+  if (!clientRow?.nicho_grupo && !clientRow?.nicho_texto) return '';
+  const nicho = NICHOS.find((n) => n.key === clientRow.nicho_categoria);
+  const base = nicho
+    ? `${nicho.group} / ${nicho.label}`
+    : clientRow.nicho_grupo || '';
+  const texto = (clientRow.nicho_texto || '').trim();
+  if (base && texto) return `${base} (${texto})`;
+  return base || texto;
+}
+
 export async function getClientProfileData(
   clientId: string
 ): Promise<ClientProfileData | null> {
   const supabase = getSupabaseAdmin();
+  // select('*'): antes de la migración las columnas de nicho no vienen;
+  // después vienen solas. Sin error en ninguno de los dos estados.
   const { data: clientRow } = await supabase
     .from('clients')
-    .select('id, name')
+    .select('*')
     .eq('id', clientId)
     .maybeSingle();
   if (!clientRow) return null;
@@ -59,27 +95,68 @@ export async function getClientProfileData(
     getClientWhatsAppMessage(clientId),
   ]);
 
+  const phase2Ready =
+    'nicho_grupo' in clientRow &&
+    (!profile || 'brand_colors' in profile);
+
   return {
     clientId,
     clientName: clientRow.name || '',
-    sector: profile?.sector || '',
+    sector: profile?.sector || sectorFromClientColumns(clientRow),
     propuestaDeValor: profile?.propuesta_de_valor || '',
     publicoObjetivo: profile?.publico_objetivo || '',
     tonoMarca: profile?.tono_marca || '',
     ubicacion: profile?.ubicacion || '',
+    brandColors: Array.isArray(profile?.brand_colors)
+      ? profile.brand_colors.join(', ')
+      : profile?.brand_colors || '',
+    socialPlatforms: Array.isArray(profile?.social_platforms)
+      ? profile.social_platforms.join(', ')
+      : profile?.social_platforms || '',
+    yearsInActivity:
+      profile?.years_in_activity != null ? String(profile.years_in_activity) : '',
+    yearlyRevenue: profile?.yearly_revenue || '',
+    numberEmployees:
+      profile?.number_employees != null ? String(profile.number_employees) : '',
+    phase2Ready,
     whatsappMessage: whatsappMessage || '',
   };
 }
 
+/** Nicho en columnas de clients (Fase 2); tolera que aún no existan. */
+export async function saveClientNichoColumns(
+  clientId: string,
+  sector: string | null | undefined
+): Promise<boolean> {
+  if (sector === undefined) return true;
+  const supabase = getSupabaseAdmin();
+  const nicho = nichoFromSector(sector);
+  const precision = precisionFromSector(sector);
+  const payload = {
+    nicho_grupo: nicho ? nicho.group : null,
+    nicho_categoria: nicho ? nicho.key : null,
+    nicho_texto: nicho
+      ? precision || null
+      : sector && sector.trim()
+        ? sector.trim()
+        : null,
+  };
+  const { error } = await supabase.from('clients').update(payload).eq('id', clientId);
+  if (error) {
+    if (isMissingSchemaError(error)) return false;
+    throw new Error(error.message);
+  }
+  return true;
+}
+
 /**
- * Guarda campos de la ficha fusionando con el perfil activo (versionado:
- * desactiva el anterior e inserta uno nuevo con todo lo anterior más los
- * cambios). Solo se pisan los campos presentes en `fields`.
+ * Guarda campos de la ficha fusionando con el perfil activo (versionado).
+ * Si las columnas Fase 2 aún no existen, reintenta sin ellas y lo reporta.
  */
 export async function saveClientProfileFields(
   clientId: string,
   fields: ClientProfileFields
-): Promise<void> {
+): Promise<{ phase2Ready: boolean }> {
   const supabase = getSupabaseAdmin();
   const current = await getActiveBusinessProfile(clientId);
 
@@ -92,7 +169,12 @@ export async function saveClientProfileFields(
 
   for (const [key, value] of Object.entries(fields)) {
     if (value !== undefined) {
-      merged[key] = value && String(value).trim() ? String(value).trim() : null;
+      merged[key] =
+        typeof value === 'string'
+          ? value.trim()
+            ? value.trim()
+            : null
+          : value;
     }
   }
   merged.client_id = clientId;
@@ -108,10 +190,23 @@ export async function saveClientProfileFields(
     .eq('activo', true);
   if (deactivateError) throw new Error(deactivateError.message);
 
-  const { error: insertError } = await supabase
+  let phase2Ready = true;
+  let { error: insertError } = await supabase
     .from('business_profiles')
     .insert(merged);
+  if (insertError && isMissingSchemaError(insertError)) {
+    // SQL de la Fase 2 aún sin pegar: guardar como Fase 1, sin los campos
+    // nuevos, y decirlo (phase2Ready=false), nunca éxito falso.
+    phase2Ready = false;
+    const fallback = { ...merged };
+    for (const column of PHASE2_PROFILE_COLUMNS) delete fallback[column];
+    const retry = await supabase.from('business_profiles').insert(fallback);
+    insertError = retry.error;
+  }
   if (insertError) throw new Error(insertError.message);
+
+  const nichoSaved = await saveClientNichoColumns(clientId, fields.sector);
+  return { phase2Ready: phase2Ready && nichoSaved };
 }
 
 export { saveClientWhatsAppMessage };

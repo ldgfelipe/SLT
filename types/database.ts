@@ -3,6 +3,23 @@ export interface Client {
   name: string;
   slug: string;
   created_at: string;
+  /** Fase 2 (migración 20261230): nicho en columnas; ausentes antes del SQL. */
+  nicho_grupo?: string | null;
+  nicho_categoria?: string | null;
+  nicho_texto?: string | null;
+}
+
+export interface ClientMessageTemplate {
+  id: string;
+  client_id: string;
+  canal: 'whatsapp' | 'mail';
+  intencion: string;
+  nombre: string;
+  asunto: string | null;
+  cuerpo: string;
+  activo: boolean;
+  created_at: string;
+  updated_at: string;
 }
 
 export type UserRole = 'root' | 'client_admin' | 'collaborator';

@@ -5,6 +5,8 @@ import { canAccessClient } from '@/lib/growth/access';
 import type { SocialProvider } from '@/types/database';
 import { getSettings } from '@/lib/app/settings';
 import { intentionByKey } from '@/lib/messaging/intentions';
+import { isMissingSchemaError } from '@/lib/messaging/templates';
+import { saveClientNichoColumns } from '@/lib/clients/profile';
 
 // Modelos :free verificados hoy (2026-12-26) en el catálogo oficial de
 // OpenRouter (https://openrouter.ai/api/v1/models): precio $0, endpoint
@@ -1085,6 +1087,11 @@ export async function POST(request: NextRequest) {
           main_objectives,
           unique_value_proposition,
           geographic_location,
+          brand_colors,
+          social_platforms,
+          years_in_activity,
+          yearly_revenue,
+          number_employees,
         } = payload as {
           business_name?: string;
           category?: string;
@@ -1095,6 +1102,11 @@ export async function POST(request: NextRequest) {
           main_objectives?: string;
           unique_value_proposition?: string;
           geographic_location?: string;
+          brand_colors?: string | string[];
+          social_platforms?: string | string[];
+          years_in_activity?: number | string;
+          yearly_revenue?: string;
+          number_employees?: number | string;
         };
 
         if (!business_name || !String(business_name).trim()) {
@@ -1139,9 +1151,11 @@ export async function POST(request: NextRequest) {
         delete mergedProfile.creado_por;
         delete mergedProfile.actualizado_por;
         const competitorArray = toTextArray(competitors);
-        const { data: saved, error: insertError } = await supabase
-          .from('business_profiles')
-          .insert({
+        const toIntOrNull = (value: unknown): number | null => {
+          const n = parseInt(String(value ?? ''), 10);
+          return Number.isFinite(n) ? n : null;
+        };
+        const profileRow: Record<string, any> = {
             ...mergedProfile,
             client_id: clientId,
             sector: category || mergedProfile.sector || null,
@@ -1159,9 +1173,34 @@ export async function POST(request: NextRequest) {
               null,
             version: (currentProfile?.version || 0) + 1,
             activo: true,
-          })
+            // Fase 2: campos que antes no se persistían. Si el SQL aún no
+            // se pega en Supabase, el insert se reintenta sin ellos.
+            brand_colors: toTextArray(brand_colors),
+            social_platforms: toTextArray(social_platforms),
+            years_in_activity: toIntOrNull(years_in_activity),
+            yearly_revenue: yearly_revenue?.trim() ? yearly_revenue.trim() : null,
+            number_employees: toIntOrNull(number_employees),
+        };
+        let { data: saved, error: insertError } = await supabase
+          .from('business_profiles')
+          .insert(profileRow)
           .select()
           .single();
+        if (insertError && isMissingSchemaError(insertError)) {
+          const fallback = { ...profileRow };
+          delete fallback.brand_colors;
+          delete fallback.social_platforms;
+          delete fallback.years_in_activity;
+          delete fallback.yearly_revenue;
+          delete fallback.number_employees;
+          const retry = await supabase
+            .from('business_profiles')
+            .insert(fallback)
+            .select()
+            .single();
+          saved = retry.data;
+          insertError = retry.error;
+        }
         if (insertError) {
           return NextResponse.json(
             { error: `No se pudo guardar el perfil: ${insertError.message}` },
@@ -1179,6 +1218,9 @@ export async function POST(request: NextRequest) {
           await supabase.from('clients').update({ name: business_name }).eq('id', clientId);
         }
 
+        if (clientId && category) {
+          await saveClientNichoColumns(clientId, category).catch(() => false);
+        }
         return NextResponse.json({ profile: saved }, { status: 201 });
       }
 

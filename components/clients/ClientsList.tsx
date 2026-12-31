@@ -27,6 +27,17 @@ export function ClientsList({ clients, activeClientId, isRoot = false }: Clients
   const [deletingId, setDeletingId] = React.useState<string | null>(null);
   const [errorMessage, setErrorMessage] = React.useState<string | null>(null);
   const [fichaClient, setFichaClient] = React.useState<ClientWithCounts | null>(null);
+  const [nichoFilter, setNichoFilter] = React.useState('');
+  const nichoOptions = React.useMemo(
+    () =>
+      Array.from(
+        new Set(clients.map((c) => (c._nicho || '').split(' / ')[0]).filter(Boolean))
+      ).sort(),
+    [clients]
+  );
+  const visibleClients = nichoFilter
+    ? clients.filter((c) => (c._nicho || '').startsWith(nichoFilter))
+    : clients;
 
   const handleSelect = (clientId: string) => {
     startTransition(async () => {
@@ -63,6 +74,29 @@ export function ClientsList({ clients, activeClientId, isRoot = false }: Clients
         </div>
       )}
 
+      {nichoOptions.length > 0 && (
+        <div className="flex items-center gap-2">
+          <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            Filtrar por nicho:
+          </label>
+          <select
+            value={nichoFilter}
+            onChange={(e) => setNichoFilter(e.target.value)}
+            className="text-xs border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1.5 bg-transparent"
+          >
+            <option value="">Todos los nichos</option>
+            {nichoOptions.map((nicho) => (
+              <option key={nicho} value={nicho}>
+                {nicho}
+              </option>
+            ))}
+          </select>
+          <span className="text-xs text-slate-400">
+            {visibleClients.length} de {clients.length} cliente(s)
+          </span>
+        </div>
+      )}
+
       {clients.length === 0 && (
         <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/40 p-8 text-center">
           <Building2 className="w-8 h-8 mx-auto text-slate-400 mb-3" />
@@ -72,7 +106,7 @@ export function ClientsList({ clients, activeClientId, isRoot = false }: Clients
       )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {clients.map((client) => {
+        {visibleClients.map((client) => {
           const isActive = client.id === activeClientId;
           const hasData = (client._counts?.contacts || 0) > 0 || (client._counts?.deals || 0) > 0;
           const isDeletingThis = deletingId === client.id;

@@ -50,6 +50,7 @@ import {
   requestMessageProposal,
   type MessageVariant,
 } from '@/lib/messaging/proposal-client';
+import { TemplateLibrary } from '@/components/messaging/TemplateLibrary';
 
 interface CampaignsWorkspaceProps {
   clientId: string;
@@ -841,6 +842,19 @@ function CampaignEditor({
                 ))}
               </div>
             )}
+          </div>
+
+          <div className="text-slate-200">
+            <TemplateLibrary
+              clientId={clientId}
+              canal="mail"
+              intencion={intention}
+              getCurrent={() => ({ asunto, cuerpo: html })}
+              onApply={(template) => {
+                if (template.asunto) setAsunto(template.asunto);
+                setHtml(template.cuerpo);
+              }}
+            />
           </div>
 
           <div>

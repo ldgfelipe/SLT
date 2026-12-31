@@ -40,6 +40,13 @@ export function ClientProfileDialog({
   const [tono, setTono] = useState('');
   const [ubicacion, setUbicacion] = useState('');
   const [whatsappMessage, setWhatsappMessage] = useState('');
+  const [brandColors, setBrandColors] = useState('');
+  const [socialPlatforms, setSocialPlatforms] = useState('');
+  const [yearsInActivity, setYearsInActivity] = useState('');
+  const [yearlyRevenue, setYearlyRevenue] = useState('');
+  const [numberEmployees, setNumberEmployees] = useState('');
+  const [phase2Ready, setPhase2Ready] = useState(true);
+  const [notice, setNotice] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
   useEffect(() => {
@@ -58,6 +65,12 @@ export function ClientProfileDialog({
         setTono(res.profile.tonoMarca);
         setUbicacion(res.profile.ubicacion);
         setWhatsappMessage(res.profile.whatsappMessage);
+        setBrandColors(res.profile.brandColors);
+        setSocialPlatforms(res.profile.socialPlatforms);
+        setYearsInActivity(res.profile.yearsInActivity);
+        setYearlyRevenue(res.profile.yearlyRevenue);
+        setNumberEmployees(res.profile.numberEmployees);
+        setPhase2Ready(res.profile.phase2Ready);
       })
       .catch(() => setError('No se pudo cargar la ficha.'))
       .finally(() => setLoading(false));
@@ -74,14 +87,25 @@ export function ClientProfileDialog({
         publicoObjetivo: publico,
         tonoMarca: tono,
         ubicacion,
+        brandColors,
+        socialPlatforms,
+        yearsInActivity,
+        yearlyRevenue,
+        numberEmployees,
         whatsappMessage,
       });
       if (!res.success) {
         setError(res.error);
         return;
       }
-      onClose();
       router.refresh();
+      if (res.warning) {
+        // Guardó como Fase 1: avisar y dejar la ficha abierta para leerlo.
+        setNotice(res.warning);
+        setPhase2Ready(false);
+        return;
+      }
+      onClose();
     });
   };
 
@@ -108,6 +132,19 @@ export function ClientProfileDialog({
         {error && (
           <div className="p-3 mb-4 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">
             {error}
+          </div>
+        )}
+
+        {notice && (
+          <div className="p-3 mb-4 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs">
+            {notice}
+          </div>
+        )}
+        {!loading && !phase2Ready && !notice && (
+          <div className="p-3 mb-4 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs">
+            Falta pegar el SQL de la Fase 2 en Supabase: por ahora la ficha
+            guarda como en la Fase 1 y los campos nuevos de abajo aún no se
+            persisten.
           </div>
         )}
 
@@ -162,6 +199,28 @@ export function ClientProfileDialog({
                 placeholder="Ej. Guadalajara, Jalisco"
                 className={inputClass}
               />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className={labelClass}>Colores de marca</label>
+                <input type="text" value={brandColors} onChange={(e) => setBrandColors(e.target.value)} placeholder="#0a1931, #00d4ff" className={inputClass} />
+              </div>
+              <div>
+                <label className={labelClass}>Redes sociales</label>
+                <input type="text" value={socialPlatforms} onChange={(e) => setSocialPlatforms(e.target.value)} placeholder="instagram, facebook, tiktok" className={inputClass} />
+              </div>
+              <div>
+                <label className={labelClass}>Años en actividad</label>
+                <input type="number" min="0" value={yearsInActivity} onChange={(e) => setYearsInActivity(e.target.value)} placeholder="Ej. 5" className={inputClass} />
+              </div>
+              <div>
+                <label className={labelClass}>Número de empleados</label>
+                <input type="number" min="0" value={numberEmployees} onChange={(e) => setNumberEmployees(e.target.value)} placeholder="Ej. 12" className={inputClass} />
+              </div>
+            </div>
+            <div>
+              <label className={labelClass}>Ingresos anuales</label>
+              <input type="text" value={yearlyRevenue} onChange={(e) => setYearlyRevenue(e.target.value)} placeholder="Ej. $1-5 MDP" className={inputClass} />
             </div>
             <div>
               <div className="flex items-center justify-between">

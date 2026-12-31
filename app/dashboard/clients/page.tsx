@@ -30,7 +30,7 @@ export default async function ClientsPage() {
     const supabase = getSupabaseAdmin();
     let clientsQuery = supabase
       .from('clients')
-      .select('id, name, slug, created_at')
+      .select('*')
       .order('created_at', { ascending: false });
     // Un colaborador/client_admin solo ve sus ambientes habilitados.
     if (currentUser.role !== 'root') {
@@ -78,7 +78,13 @@ export default async function ClientsPage() {
             .order('creado_at', { ascending: false })
             .limit(1)
             .maybeSingle();
-          nicho = profile?.sector || '';
+          nicho =
+            profile?.sector ||
+            (c.nicho_grupo
+              ? c.nicho_texto
+                ? `${c.nicho_grupo} (${c.nicho_texto})`
+                : c.nicho_grupo
+              : '');
         } catch (e) {
           console.warn('[ClientsPage] profile fetch error for', c.id, e);
         }

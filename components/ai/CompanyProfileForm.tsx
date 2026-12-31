@@ -131,6 +131,7 @@ export function CompanyProfileForm({
       { key: 'geographic_location', label: 'Ubicación', type: 'text', required: true, placeholder: 'Ubicación' },
       { key: 'social_platforms', label: 'Plataformas', type: 'select', required: true, options: ['Instagram', 'Facebook', 'TikTok', 'LinkedIn', 'X', 'YouTube'] },
       { key: 'yearly_revenue', label: 'Ingresos', type: 'text', placeholder: 'Ingresos anuales' },
+      { key: 'number_employees', label: 'Empleados', type: 'text', placeholder: 'Número de empleados' },
     ],
   ];
 
@@ -162,6 +163,15 @@ export function CompanyProfileForm({
             main_objectives: p?.objetivo_principal || prev.main_objectives,
             unique_value_proposition: p?.propuesta_de_valor || prev.unique_value_proposition,
             geographic_location: p?.ubicacion || prev.geographic_location,
+            brand_colors: Array.isArray(p?.brand_colors) && p.brand_colors.length > 0
+              ? p.brand_colors.join(', ')
+              : prev.brand_colors,
+            social_platforms: Array.isArray(p?.social_platforms) && p.social_platforms.length > 0
+              ? p.social_platforms
+              : prev.social_platforms,
+            years_in_activity: p?.years_in_activity ?? prev.years_in_activity,
+            yearly_revenue: p?.yearly_revenue || prev.yearly_revenue,
+            number_employees: p?.number_employees ?? prev.number_employees,
           }));
         }
       } catch (err) {

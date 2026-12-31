@@ -16,6 +16,7 @@ import {
   type MessageVariant,
 } from '@/lib/messaging/proposal-client';
 import { saveWhatsAppMessageForClient } from '@/app/actions/client-profile';
+import { TemplateLibrary } from '@/components/messaging/TemplateLibrary';
 
 const inputClass =
   'w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-transparent focus:ring-2 focus:ring-indigo-500 focus:outline-none';
@@ -418,6 +419,13 @@ export function ProspectingSearch({
             ))}
           </div>
         )}
+        <TemplateLibrary
+          clientId={clientId}
+          canal="whatsapp"
+          intencion={intention}
+          getCurrent={() => ({ cuerpo: whatsappMessage })}
+          onApply={(template) => setWhatsappMessage(template.cuerpo)}
+        />
         <span className="block text-xs text-slate-400">
           El botón abre WhatsApp con el mensaje listo; nada se envía hasta que tú
           des enviar. Editar sin guardar no pisa el mensaje configurado del
