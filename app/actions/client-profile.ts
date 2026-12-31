@@ -20,13 +20,15 @@ export interface SaveClientProfileInput {
   whatsappMessage: string;
 }
 
-async function requireClientAccess(clientId: string) {
+async function requireClientAccess(
+  clientId: string
+): Promise<{ error: string } | { error?: undefined }> {
   const user = await getCurrentUser();
-  if (!user) return { error: 'No autenticado.' as const };
+  if (!user) return { error: 'No autenticado.' };
   if (!clientId || !canAccessClient(user, clientId)) {
-    return { error: 'No tienes acceso a ese cliente.' as const };
+    return { error: 'No tienes acceso a ese cliente.' };
   }
-  return { user };
+  return {};
 }
 
 export async function getClientProfile(
