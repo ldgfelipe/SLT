@@ -35,7 +35,7 @@ export async function getClientProfile(
   clientId: string
 ): Promise<{ success: true; profile: ClientProfileData } | { success: false; error: string }> {
   const access = await requireClientAccess(clientId);
-  if ('error' in access) return { success: false, error: access.error };
+  if (access.error) return { success: false, error: access.error };
   try {
     const profile = await getClientProfileData(clientId);
     if (!profile) return { success: false, error: 'Cliente no encontrado.' };
@@ -50,7 +50,7 @@ export async function saveClientProfile(
   input: SaveClientProfileInput
 ): Promise<{ success: true } | { success: false; error: string }> {
   const access = await requireClientAccess(clientId);
-  if ('error' in access) return { success: false, error: access.error };
+  if (access.error) return { success: false, error: access.error };
   try {
     await saveClientProfileFields(clientId, {
       sector: input.sector,
@@ -75,7 +75,7 @@ export async function saveWhatsAppMessageForClient(
   message: string
 ): Promise<{ success: true } | { success: false; error: string }> {
   const access = await requireClientAccess(clientId);
-  if ('error' in access) return { success: false, error: access.error };
+  if (access.error) return { success: false, error: access.error };
   try {
     await saveClientWhatsAppMessage(clientId, message);
     revalidatePath('/dashboard/prospecting');
