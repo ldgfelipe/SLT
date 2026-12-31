@@ -4,9 +4,11 @@ import React, { useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { setActiveClient, deleteClientAccount } from '@/app/actions/clients';
 import { Client } from '@/types/database';
-import { Building2, Check, ArrowRight, Trash2, Loader2 } from 'lucide-react';
+import { Building2, Check, ArrowRight, Trash2, Loader2, ClipboardList } from 'lucide-react';
+import { ClientProfileDialog } from './ClientProfileDialog';
 
 interface ClientWithCounts extends Client {
+  _nicho?: string;
   _counts?: {
     contacts: number;
     deals: number;
@@ -16,13 +18,15 @@ interface ClientWithCounts extends Client {
 interface ClientsListProps {
   clients: ClientWithCounts[];
   activeClientId?: string;
+  isRoot?: boolean;
 }
 
-export function ClientsList({ clients, activeClientId }: ClientsListProps) {
+export function ClientsList({ clients, activeClientId, isRoot = false }: ClientsListProps) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [deletingId, setDeletingId] = React.useState<string | null>(null);
   const [errorMessage, setErrorMessage] = React.useState<string | null>(null);
+  const [fichaClient, setFichaClient] = React.useState<ClientWithCounts | null>(null);
 
   const handleSelect = (clientId: string) => {
     startTransition(async () => {
@@ -95,6 +99,7 @@ export function ClientsList({ clients, activeClientId }: ClientsListProps) {
                       </span>
                     )}
 
+                    {isRoot && (
                     <button
                       onClick={() => !hasData && handleDelete(client.id, client.name)}
                       disabled={isPending || isDeletingThis || hasData}
@@ -111,6 +116,7 @@ export function ClientsList({ clients, activeClientId }: ClientsListProps) {
                         <Trash2 className="w-4 h-4" />
                       )}
                     </button>
+                    )}
                   </div>
                 </div>
 
@@ -120,6 +126,15 @@ export function ClientsList({ clients, activeClientId }: ClientsListProps) {
                 <p className="text-xs text-slate-400 mt-0.5 font-mono">
                   Slug: {client.slug}
                 </p>
+                {client._nicho ? (
+                  <span className="inline-block mt-2 text-[11px] font-medium bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 px-2 py-0.5 rounded-full border border-indigo-200 dark:border-indigo-800">
+                    {client._nicho}
+                  </span>
+                ) : (
+                  <span className="inline-block mt-2 text-[11px] text-slate-400">
+                    Sin nicho: agrégalo en su ficha
+                  </span>
+                )}
 
                 {client._counts && (
                   <div className="flex gap-2 mt-3 text-[11px] text-slate-500">
@@ -139,6 +154,12 @@ export function ClientsList({ clients, activeClientId }: ClientsListProps) {
                 </span>
 
                 <button
+                  onClick={() => setFichaClient(client)}
+                  className="flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg transition bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                >
+                  <ClipboardList className="w-3.5 h-3.5" /> Ficha
+                </button>
+                <button
                   onClick={() => handleSelect(client.id)}
                   disabled={isPending || isActive}
                   className={`flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg transition ${
@@ -155,6 +176,15 @@ export function ClientsList({ clients, activeClientId }: ClientsListProps) {
           );
         })}
       </div>
+
+      {fichaClient && (
+        <ClientProfileDialog
+          clientId={fichaClient.id}
+          clientName={fichaClient.name}
+          open={Boolean(fichaClient)}
+          onClose={() => setFichaClient(null)}
+        />
+      )}
     </div>
   );
 }

@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { X, Loader2, AlertCircle } from 'lucide-react';
 import { usePathname } from 'next/navigation';
+import { NICHOS } from '@/lib/nichos';
 
 interface CompanyProfileFormProps {
   open: boolean;
@@ -111,7 +112,7 @@ export function CompanyProfileForm({
   const steps: StepField[][] = [
     [
       { key: 'business_name', label: 'Nombre', type: 'text', required: true, placeholder: 'Nombre del negocio' },
-      { key: 'category', label: 'Categoría', type: 'select', required: true, options: ['Retail', 'Food', 'Service', 'Tech', 'Beauty', 'Health', 'Education', 'Travel'] },
+      { key: 'category', label: 'Nicho / categoría del ramo', type: 'select', required: true },
       { key: 'years_in_activity', label: 'Años', type: 'text', placeholder: 'Años en actividad' },
     ],
     [
@@ -225,9 +226,41 @@ export function CompanyProfileForm({
                   className="w-full rounded border border-white/10 px-2 py-1 bg-[#0c1f3d] text-sm text-white"
                 >
                   <option value="">Selecciona</option>
-                  {field.options?.map((option) => (
-                    <option key={option} value={option}>{option}</option>
-                  ))}
+                  {field.key === 'category' ? (
+                    <>
+                      {fieldValue(field) &&
+                        !NICHOS.some(
+                          (n) => `${n.group} / ${n.label}` === fieldValue(field)
+                        ) && (
+                          <option value={fieldValue(field)}>
+                            {fieldValue(field)} (actual)
+                          </option>
+                        )}
+                      {Array.from(
+                        NICHOS.reduce((map, n) => {
+                          const list = map.get(n.group) || [];
+                          list.push(n);
+                          map.set(n.group, list);
+                          return map;
+                        }, new Map<string, typeof NICHOS>()).entries()
+                      ).map(([group, nichos]) => (
+                        <optgroup key={group} label={group}>
+                          {nichos.map((n) => (
+                            <option
+                              key={n.key}
+                              value={`${n.group} / ${n.label}`}
+                            >
+                              {n.label}
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))}
+                    </>
+                  ) : (
+                    field.options?.map((option) => (
+                      <option key={option} value={option}>{option}</option>
+                    ))
+                  )}
                 </select>
               ) : field.type === 'textarea' ? (
                 <textarea

@@ -5,6 +5,8 @@ import { getCurrentUser } from '@/app/actions/auth';
 import { getActiveClientContext } from '@/lib/app/active-client';
 import { Contact } from '@/types/database';
 import { redirect } from 'next/navigation';
+import { resolveWhatsAppTemplate } from '@/lib/messaging/whatsapp-message';
+import { getActiveBusinessProfile } from '@/lib/clients/profile';
 
 export const instant = false;
 
@@ -59,6 +61,18 @@ export default async function ContactsPage({
     }
   }
 
+  let whatsappTemplate = '';
+  let nicho = '';
+  if (activeClientId) {
+    try {
+      whatsappTemplate = await resolveWhatsAppTemplate(activeClientId);
+      const profile = await getActiveBusinessProfile(activeClientId);
+      nicho = profile?.sector || '';
+    } catch (err) {
+      console.warn('Error resolving WhatsApp message in contacts:', err);
+    }
+  }
+
   return (
     // flex-1 + min-h-0: sin min-h-0 este contenedor, hijo flex del layout
     // (main con overflow-hidden), crecía con la tabla, quedaba recortado y
@@ -90,6 +104,9 @@ export default async function ContactsPage({
         page={page}
         pageSize={PAGE_SIZE}
         total={total}
+        whatsappTemplate={whatsappTemplate}
+        clientName={currentClient?.name || ''}
+        nicho={nicho}
       />
     </div>
   );

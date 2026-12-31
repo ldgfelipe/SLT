@@ -2,6 +2,12 @@
  * Enlace wa.me para contactar por WhatsApp desde el número guardado.
  * No envía nada por API: abre WhatsApp del usuario con el mensaje
  * precargado y él decide si lo manda.
+ *
+ * Mensaje por cliente: cada cliente/ambiente puede guardar el suyo
+ * (app_settings, ver lib/messaging/whatsapp-message.ts); si no tiene,
+ * se usa el default del sistema en voz del cliente activo.
+ * Variables: {negocio} y {nombre} (destinatario), {cliente} (ambiente
+ * activo) y {nicho} (ramo del cliente).
  */
 
 /** Normaliza a formato internacional solo dígitos, o null si no es usable. */
@@ -18,11 +24,43 @@ export function normalizeWhatsAppPhone(phone: string | null | undefined): string
   return null;
 }
 
-export function defaultWhatsAppMessage(name: string): string {
-  const business = (name || '').trim();
-  return business
-    ? `Hola, ${business}. Les escribo de una agencia de marketing. ¿Les puedo compartir una idea breve para conseguir más clientes?`
-    : 'Hola. Les escribo de una agencia de marketing. ¿Les puedo compartir una idea breve para conseguir más clientes?';
+/** Plantilla default del sistema, en voz del cliente activo. */
+export function defaultWhatsAppTemplate(): string {
+  return 'Hola, {negocio}. Les escribimos de {cliente}. ¿Les podemos compartir una idea breve para conseguir más clientes?';
+}
+
+export interface WhatsAppVars {
+  negocio?: string;
+  nombre?: string;
+  cliente?: string;
+  nicho?: string;
+}
+
+/** Sustituye las variables de la plantilla; limpia huecos si falta un dato. */
+export function renderWhatsAppMessage(template: string, vars: WhatsAppVars): string {
+  const negocio = (vars.negocio || vars.nombre || '').trim();
+  const nombre = (vars.nombre || vars.negocio || '').trim();
+  const cliente = (vars.cliente || '').trim();
+  const nicho = (vars.nicho || '').trim();
+  let text = (template || '')
+    .split('{negocio}').join(negocio)
+    .split('{nombre}').join(nombre)
+    .split('{cliente}').join(cliente)
+    .split('{nicho}').join(nicho);
+  // Sin nombre de cliente no debe quedar "de ." ni dobles espacios.
+  text = text
+    .replace(/\bde\s*\./g, '.')
+    .replace(/Hola,\s*\./g, 'Hola.')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  return text;
+}
+
+export function defaultWhatsAppMessage(name: string, clientName?: string): string {
+  return renderWhatsAppMessage(defaultWhatsAppTemplate(), {
+    negocio: name,
+    cliente: clientName,
+  });
 }
 
 export function whatsappLink(

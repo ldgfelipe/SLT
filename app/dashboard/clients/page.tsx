@@ -2,7 +2,7 @@ import { getSupabaseAdmin } from '@/lib/supabase/admin';
 import { CreateClientDialog } from '@/components/clients/CreateClientDialog';
 import { ClientsList } from '@/components/clients/ClientsList';
 import { getCurrentUser } from '@/app/actions/auth';
-import { canAccessModule } from '@/lib/growth/access';
+import { allowedClientIds, canAccessModule } from '@/lib/growth/access';
 import { redirect } from 'next/navigation';
 import { ClientSwitcher } from '@/components/layout/ClientSwitcher';
 import { Client } from '@/types/database';
@@ -28,10 +28,19 @@ export default async function ClientsPage() {
     activeClientId = cookieStore.get('slt_active_client_id')?.value;
 
     const supabase = getSupabaseAdmin();
-    const { data: clientsData, error } = await supabase
+    let clientsQuery = supabase
       .from('clients')
       .select('id, name, slug, created_at')
       .order('created_at', { ascending: false });
+    // Un colaborador/client_admin solo ve sus ambientes habilitados.
+    if (currentUser.role !== 'root') {
+      const allowed = allowedClientIds(currentUser);
+      clientsQuery = clientsQuery.in(
+        'id',
+        allowed.length > 0 ? allowed : ['00000000-0000-0000-0000-000000000000']
+      );
+    }
+    const { data: clientsData, error } = await clientsQuery;
 
     if (error) {
       fetchError = error.message;
@@ -59,8 +68,23 @@ export default async function ClientsPage() {
         } catch (e) {
           console.warn('[ClientsPage] deals count error for', c.id, e);
         }
+        let nicho = '';
+        try {
+          const { data: profile } = await supabase
+            .from('business_profiles')
+            .select('sector')
+            .eq('client_id', c.id)
+            .eq('activo', true)
+            .order('creado_at', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          nicho = profile?.sector || '';
+        } catch (e) {
+          console.warn('[ClientsPage] profile fetch error for', c.id, e);
+        }
         return {
           ...c,
+          _nicho: nicho,
           _counts: {
             contacts,
             deals,
@@ -69,6 +93,7 @@ export default async function ClientsPage() {
       });
 
       clientsWithCounts = await Promise.all(countsPromises);
+      clients = clientsWithCounts as Client[];
 
       if (!activeClientId || !clientsWithCounts.some((c) => c.id === activeClientId)) {
         activeClientId = clientsWithCounts[0].id;
@@ -104,7 +129,7 @@ export default async function ClientsPage() {
 
       {/* Error handling moved up */}
 
-      <ClientsList clients={clientsWithCounts} activeClientId={activeClientId} />
+      <ClientsList clients={clientsWithCounts} activeClientId={activeClientId} isRoot={currentUser.role === 'root'} />
     </div>
   );
 }

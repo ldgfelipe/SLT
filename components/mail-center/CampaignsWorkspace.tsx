@@ -45,6 +45,11 @@ import {
 } from '@/app/actions/mail-campaigns';
 import type { MailCampaign } from '@/types/database';
 import { renderTemplate, type ContactForVars } from '@/lib/mail/variables';
+import { intentionsForChannel } from '@/lib/messaging/intentions';
+import {
+  requestMessageProposal,
+  type MessageVariant,
+} from '@/lib/messaging/proposal-client';
 
 interface CampaignsWorkspaceProps {
   clientId: string;
@@ -528,6 +533,10 @@ function CampaignEditor({
       : ''
   );
   const [estimate, setEstimate] = useState<number | null>(null);
+  const [intention, setIntention] = useState('primer_contacto');
+  const [instruction, setInstruction] = useState('');
+  const [variants, setVariants] = useState<MessageVariant[]>([]);
+  const [proposing, setProposing] = useState(false);
   const [error, setError] = useState('');
   const [saving, startTransition] = useTransition();
   const htmlRef = React.useRef<HTMLTextAreaElement>(null);
@@ -543,6 +552,24 @@ function CampaignEditor({
       if (res.success) setEstimate(res.total);
     });
   }, [clientId, listaId]);
+
+  const handlePropose = async () => {
+    setError('');
+    setProposing(true);
+    try {
+      const result = await requestMessageProposal({
+        clientId,
+        channel: 'mail',
+        intention,
+        instruction,
+      });
+      setVariants(result);
+    } catch (err: any) {
+      setError(err?.message || 'No se pudo generar la propuesta con IA.');
+    } finally {
+      setProposing(false);
+    }
+  };
 
   const insertVariable = (variable: string) => {
     const el = htmlRef.current;
@@ -747,6 +774,73 @@ function CampaignEditor({
                 className="w-full rounded-lg border border-white/10 bg-[#0c1f3d] px-3 py-2 text-xs text-white outline-none focus:border-[#00d4ff]"
               />
             </div>
+          </div>
+
+          <div className="rounded-xl border border-indigo-400/20 bg-indigo-400/5 px-3 py-3">
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                Intención
+                <select
+                  value={intention}
+                  onChange={(e) => setIntention(e.target.value)}
+                  className="mt-1 block rounded-lg border border-white/10 bg-[#0c1f3d] px-3 py-2 text-xs normal-case tracking-normal text-white outline-none focus:border-[#00d4ff]"
+                >
+                  {intentionsForChannel('mail').map((i) => (
+                    <option key={i.key} value={i.key}>
+                      {i.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <input
+                value={instruction}
+                onChange={(e) => setInstruction(e.target.value)}
+                placeholder="Instrucción opcional para la IA… ej. enfócalo en ortodoncia, sin descuento"
+                className="min-w-[220px] flex-1 rounded-lg border border-white/10 bg-[#0c1f3d] px-3 py-2 text-xs text-white outline-none focus:border-[#00d4ff]"
+              />
+              <button
+                type="button"
+                onClick={handlePropose}
+                disabled={proposing}
+                className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+              >
+                {proposing ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5" />
+                )}
+                Proponer con IA
+              </button>
+            </div>
+            <p className="mt-2 text-[10px] leading-relaxed text-slate-400">
+              Usa el nicho y la ficha del cliente activo. Genera 3 variantes
+              como borrador editable; nada se guarda ni se envía solo.
+            </p>
+            {variants.length > 0 && (
+              <div className="mt-2 space-y-2">
+                {variants.map((variant, index) => (
+                  <button
+                    key={index}
+                    type="button"
+                    onClick={() => {
+                      if (variant.asunto) setAsunto(variant.asunto);
+                      if (variant.html) setHtml(variant.html);
+                    }}
+                    className="block w-full rounded-lg border border-indigo-400/30 bg-[#0c1f3d] px-3 py-2 text-left hover:border-indigo-300"
+                  >
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-300">
+                      Variante {index + 1}
+                    </span>
+                    <span className="block truncate text-xs font-semibold text-white">
+                      {variant.asunto}
+                    </span>
+                    <span className="block truncate text-[11px] text-slate-400">
+                      {(variant.html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div>

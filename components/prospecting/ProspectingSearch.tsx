@@ -4,19 +4,44 @@ import React, { useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { searchProspects, saveProspects } from '@/app/actions/prospecting';
 import { PROSPECT_CATEGORIES, type Prospect } from '@/lib/prospecting/osm';
-import { Search, Loader2, MapPin, Phone, Globe, Mail, Clock, MessageCircle, Plus, Check } from 'lucide-react';
-import { whatsappLink } from '@/lib/contact/whatsapp';
+import { Search, Loader2, MapPin, Phone, Globe, Mail, Clock, MessageCircle, Plus, Check, Sparkles, Save } from 'lucide-react';
+import {
+  whatsappLink,
+  renderWhatsAppMessage,
+  defaultWhatsAppTemplate,
+} from '@/lib/contact/whatsapp';
+import { intentionsForChannel } from '@/lib/messaging/intentions';
+import {
+  requestMessageProposal,
+  type MessageVariant,
+} from '@/lib/messaging/proposal-client';
+import { saveWhatsAppMessageForClient } from '@/app/actions/client-profile';
 
 const inputClass =
   'w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-transparent focus:ring-2 focus:ring-indigo-500 focus:outline-none';
 
-export function ProspectingSearch({ clientId }: { clientId: string }) {
+export function ProspectingSearch({
+  clientId,
+  clientName = '',
+  nicho = '',
+  initialWhatsAppMessage = '',
+}: {
+  clientId: string;
+  clientName?: string;
+  nicho?: string;
+  initialWhatsAppMessage?: string;
+}) {
   const router = useRouter();
   const [categoryKey, setCategoryKey] = useState(PROSPECT_CATEGORIES[0].key);
   const [categoryFilter, setCategoryFilter] = useState('');
   const [whatsappMessage, setWhatsappMessage] = useState(
-    'Hola, {negocio}. Les escribo de una agencia de marketing. ¿Les puedo compartir una idea breve para conseguir más clientes?'
+    initialWhatsAppMessage || defaultWhatsAppTemplate()
   );
+  const [intention, setIntention] = useState('primer_contacto');
+  const [instruction, setInstruction] = useState('');
+  const [variants, setVariants] = useState<MessageVariant[]>([]);
+  const [proposing, setProposing] = useState(false);
+  const [savingMessage, setSavingMessage] = useState(false);
   const [locality, setLocality] = useState('');
   const [radiusKm, setRadiusKm] = useState(10);
   const [results, setResults] = useState<Prospect[] | null>(null);
@@ -56,6 +81,43 @@ export function ProspectingSearch({ clientId }: { clientId: string }) {
       ),
     [results, savedIds, existingIds]
   );
+
+  const handlePropose = async () => {
+    setError(null);
+    setProposing(true);
+    try {
+      const result = await requestMessageProposal({
+        clientId,
+        channel: 'whatsapp',
+        intention,
+        instruction,
+      });
+      setVariants(result);
+    } catch (err: any) {
+      setError(err?.message || 'No se pudo generar la propuesta con IA.');
+    } finally {
+      setProposing(false);
+    }
+  };
+
+  const handleSaveMessage = async () => {
+    setError(null);
+    setSavingMessage(true);
+    try {
+      const res = await saveWhatsAppMessageForClient(clientId, whatsappMessage);
+      if (!res.success) {
+        setError(res.error);
+        return;
+      }
+      setMessage(
+        whatsappMessage.trim()
+          ? 'Mensaje guardado como el de este cliente. Se usará en Prospección y Contactos.'
+          : 'Mensaje propio borrado: este cliente usará el default del sistema.'
+      );
+    } finally {
+      setSavingMessage(false);
+    }
+  };
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -274,21 +336,94 @@ export function ProspectingSearch({ clientId }: { clientId: string }) {
         </div>
       )}
 
-      <label className="block rounded-xl border border-slate-200 dark:border-slate-800 p-4">
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
         <span className="text-xs font-medium text-slate-500">
-          Mensaje de WhatsApp (editable; {'{negocio}'} se reemplaza por el nombre)
+          Mensaje de WhatsApp de {clientName || 'este cliente'}
+          {nicho ? ` · Nicho: ${nicho}` : ''} (editable; {'{negocio}'},{' '}
+          {'{cliente}'} y {'{nicho}'} se reemplazan al abrir WhatsApp)
         </span>
         <textarea
-          className={`${inputClass} mt-1`}
+          className={inputClass}
           rows={2}
           value={whatsappMessage}
           onChange={(e) => setWhatsappMessage(e.target.value)}
         />
-        <span className="text-xs text-slate-400">
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="text-xs text-slate-500">
+            Intención
+            <select
+              className={`${inputClass} mt-1`}
+              value={intention}
+              onChange={(e) => setIntention(e.target.value)}
+            >
+              {intentionsForChannel('whatsapp').map((i) => (
+                <option key={i.key} value={i.key}>
+                  {i.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <input
+            type="text"
+            value={instruction}
+            onChange={(e) => setInstruction(e.target.value)}
+            placeholder="Instrucción opcional para la IA… ej. enfócalo en ortodoncia, sin descuento"
+            className={`${inputClass} flex-1 min-w-[220px]`}
+          />
+          <button
+            type="button"
+            onClick={handlePropose}
+            disabled={proposing}
+            className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+          >
+            {proposing ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="w-3.5 h-3.5" />
+            )}
+            Proponer con IA
+          </button>
+          <button
+            type="button"
+            onClick={handleSaveMessage}
+            disabled={savingMessage}
+            className="flex items-center gap-1.5 rounded-lg bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 disabled:opacity-50"
+          >
+            {savingMessage ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Save className="w-3.5 h-3.5" />
+            )}
+            Guardar como mensaje de este cliente
+          </button>
+        </div>
+        {variants.length > 0 && (
+          <div className="space-y-2">
+            <p className="text-xs font-medium text-slate-500">
+              3 variantes de la IA (borrador editable, nada se envía solo).
+              Toca una para usarla:
+            </p>
+            {variants.map((variant, index) => (
+              <button
+                key={index}
+                type="button"
+                onClick={() => variant.mensaje && setWhatsappMessage(variant.mensaje)}
+                className="block w-full rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-left text-sm text-slate-800 hover:border-indigo-400 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-slate-100"
+              >
+                <span className="font-semibold text-indigo-700 dark:text-indigo-300">
+                  Variante {index + 1}:{' '}
+                </span>
+                {variant.mensaje}
+              </button>
+            ))}
+          </div>
+        )}
+        <span className="block text-xs text-slate-400">
           El botón abre WhatsApp con el mensaje listo; nada se envía hasta que tú
-          des enviar.
+          des enviar. Editar sin guardar no pisa el mensaje configurado del
+          cliente.
         </span>
-      </label>
+      </div>
 
       {results !== null && (
         <div className="space-y-3">
@@ -360,14 +495,14 @@ export function ProspectingSearch({ clientId }: { clientId: string }) {
                       whatsappLink(
                         p.phone,
                         p.name,
-                        whatsappMessage.split('{negocio}').join(p.name)
+                        renderWhatsAppMessage(whatsappMessage, { negocio: p.name, cliente: clientName, nicho })
                       ) && (
                         <a
                           href={
                             whatsappLink(
                               p.phone,
                               p.name,
-                              whatsappMessage.split('{negocio}').join(p.name)
+                              renderWhatsAppMessage(whatsappMessage, { negocio: p.name, cliente: clientName, nicho })
                             ) as string
                           }
                           target="_blank"

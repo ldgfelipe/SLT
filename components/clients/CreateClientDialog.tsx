@@ -4,12 +4,16 @@ import React, { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClientAccount } from '@/app/actions/clients';
 import { Plus, Loader2 } from 'lucide-react';
+import { NicheSelect } from './NicheSelect';
+import { defaultWhatsAppTemplate } from '@/lib/contact/whatsapp';
 
 export function CreateClientDialog() {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
+  const [sector, setSector] = useState('');
+  const [whatsappMessage, setWhatsappMessage] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
@@ -19,12 +23,20 @@ export function CreateClientDialog() {
 
     setError(null);
     startTransition(async () => {
-      const res = await createClientAccount(name, slug || undefined);
+      const res = await createClientAccount(name, slug || undefined, {
+        sector,
+        whatsappMessage,
+      });
       if (!res.success) {
         setError(res.error || 'Error al crear el cliente');
+      } else if (res.warning) {
+        setError(res.warning);
+        router.refresh();
       } else {
         setName('');
         setSlug('');
+        setSector('');
+        setWhatsappMessage('');
         setOpen(false);
         router.refresh();
       }
@@ -43,7 +55,7 @@ export function CreateClientDialog() {
 
       {open && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl max-w-md w-full p-6 shadow-2xl">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl max-w-md w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl">
             <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100 mb-1">
               Crear Nuevo Cliente / Workspace
             </h3>
@@ -83,6 +95,30 @@ export function CreateClientDialog() {
                   onChange={(e) => setSlug(e.target.value)}
                   className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-transparent focus:ring-2 focus:ring-indigo-500 focus:outline-none"
                 />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Tipo de negocio / nicho (Opcional)
+                </label>
+                <NicheSelect sector={sector} onChange={setSector} />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Mensaje de WhatsApp del cliente (Opcional)
+                </label>
+                <textarea
+                  rows={2}
+                  placeholder={defaultWhatsAppTemplate()}
+                  value={whatsappMessage}
+                  onChange={(e) => setWhatsappMessage(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-transparent focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+                />
+                <p className="text-[11px] text-slate-400 mt-1">
+                  Vacío = mensaje default del sistema. Variables: {'{negocio}'},{' '}
+                  {'{cliente}'}, {'{nicho}'}.
+                </p>
               </div>
 
               <div className="flex justify-end gap-2.5 pt-2">

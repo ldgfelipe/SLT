@@ -8,7 +8,7 @@ import { getExternalContactData } from '@/lib/attribution';
 import { Contact, Client } from '@/types/database';
 import { CopyContactsDialog } from './CopyContactsDialog';
 import { Eye, Mail, Phone, Trash2, User, Copy, CheckSquare2, Square, MessageCircle, ChevronLeft, ChevronRight } from 'lucide-react';
-import { whatsappLink } from '@/lib/contact/whatsapp';
+import { whatsappLink, renderWhatsAppMessage } from '@/lib/contact/whatsapp';
 
 interface ContactsListProps {
   contacts: Contact[];
@@ -17,6 +17,9 @@ interface ContactsListProps {
   page?: number;
   pageSize?: number;
   total?: number;
+  whatsappTemplate?: string;
+  clientName?: string;
+  nicho?: string;
 }
 
 export function ContactsList({
@@ -26,6 +29,9 @@ export function ContactsList({
   page = 1,
   pageSize = 25,
   total,
+  whatsappTemplate = '',
+  clientName = '',
+  nicho = '',
 }: ContactsListProps) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -189,13 +195,29 @@ export function ContactsList({
                           {contact.phone}
                           {whatsappLink(
                             contact.phone,
-                            `${contact.first_name} ${contact.last_name || ''}`.trim()
+                            `${contact.first_name} ${contact.last_name || ''}`.trim(),
+                            whatsappTemplate
+                              ? renderWhatsAppMessage(whatsappTemplate, {
+                                  negocio: `${contact.first_name} ${contact.last_name || ''}`.trim(),
+                                  nombre: contact.first_name,
+                                  cliente: clientName,
+                                  nicho,
+                                })
+                              : undefined
                           ) && (
                             <a
                               href={
                                 whatsappLink(
                                   contact.phone,
-                                  `${contact.first_name} ${contact.last_name || ''}`.trim()
+                                  `${contact.first_name} ${contact.last_name || ''}`.trim(),
+                                  whatsappTemplate
+                                    ? renderWhatsAppMessage(whatsappTemplate, {
+                                        negocio: `${contact.first_name} ${contact.last_name || ''}`.trim(),
+                                        nombre: contact.first_name,
+                                        cliente: clientName,
+                                        nicho,
+                                      })
+                                    : undefined
                                 ) as string
                               }
                               target="_blank"

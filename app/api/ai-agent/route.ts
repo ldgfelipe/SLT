@@ -4,6 +4,7 @@ import { getSupabaseAdmin } from '@/lib/supabase/admin';
 import { canAccessClient } from '@/lib/growth/access';
 import type { SocialProvider } from '@/types/database';
 import { getSettings } from '@/lib/app/settings';
+import { intentionByKey } from '@/lib/messaging/intentions';
 
 // Modelos :free verificados hoy (2026-12-26) en el catálogo oficial de
 // OpenRouter (https://openrouter.ai/api/v1/models): precio $0, endpoint
@@ -1105,6 +1106,17 @@ export async function POST(request: NextRequest) {
           (description && String(description).trim()) ||
           null;
 
+        // Fusionar con el perfil activo: guardar desde el Agente IA no debe
+        // pisar la ficha del cliente (nicho, ubicación, etc.) ni viceversa.
+        const { data: currentProfile } = await supabase
+          .from('business_profiles')
+          .select('*')
+          .eq('client_id', clientId)
+          .eq('activo', true)
+          .order('creado_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
         // Desactivar el perfil activo anterior del cliente (solo 1 activo a la vez)
         const { error: deactivateError } = await supabase
           .from('business_profiles')
@@ -1118,17 +1130,34 @@ export async function POST(request: NextRequest) {
           );
         }
 
+        const mergedProfile: Record<string, any> = currentProfile
+          ? { ...currentProfile }
+          : {};
+        delete mergedProfile.id;
+        delete mergedProfile.creado_at;
+        delete mergedProfile.actualizado_at;
+        delete mergedProfile.creado_por;
+        delete mergedProfile.actualizado_por;
+        const competitorArray = toTextArray(competitors);
         const { data: saved, error: insertError } = await supabase
           .from('business_profiles')
           .insert({
+            ...mergedProfile,
             client_id: clientId,
-            sector: category || null,
-            propuesta_de_valor: propuesta,
-            publico_objetivo: target_audience || null,
-            ubicacion: geographic_location || null,
-            tono_marca: tone || 'profesional',
-            competidores: toTextArray(competitors),
-            objetivo_principal: normalizeObjetivoPrincipal(main_objectives),
+            sector: category || mergedProfile.sector || null,
+            propuesta_de_valor: propuesta || mergedProfile.propuesta_de_valor || null,
+            publico_objetivo: target_audience || mergedProfile.publico_objetivo || null,
+            ubicacion: geographic_location || mergedProfile.ubicacion || null,
+            tono_marca: tone || mergedProfile.tono_marca || 'profesional',
+            competidores:
+              competitorArray.length > 0
+                ? competitorArray
+                : mergedProfile.competidores || [],
+            objetivo_principal:
+              normalizeObjetivoPrincipal(main_objectives) ||
+              mergedProfile.objetivo_principal ||
+              null,
+            version: (currentProfile?.version || 0) + 1,
             activo: true,
           })
           .select()
@@ -1151,6 +1180,106 @@ export async function POST(request: NextRequest) {
         }
 
         return NextResponse.json({ profile: saved }, { status: 201 });
+      }
+
+      case 'generate_message_proposal': {
+        const { channel, intention: intentionKey, instruction } = payload as {
+          channel?: string;
+          intention?: string;
+          instruction?: string;
+        };
+        if (channel !== 'whatsapp' && channel !== 'mail') {
+          return NextResponse.json(
+            { error: 'channel debe ser whatsapp o mail.' },
+            { status: 400 }
+          );
+        }
+        const intention = intentionByKey(intentionKey);
+        if (!intention) {
+          return NextResponse.json(
+            { error: 'Intención no válida.' },
+            { status: 400 }
+          );
+        }
+        if (!intention.channels.includes(channel)) {
+          return NextResponse.json(
+            { error: `La intención "${intention.label}" no aplica para ${channel === 'mail' ? 'correo' : 'WhatsApp'}.` },
+            { status: 400 }
+          );
+        }
+
+        const ctx = await loadBusinessContext(supabase, clientId);
+        const profile = ctx.profile;
+        const businessName = ctx.businessName || 'el negocio';
+        const nicho = profile?.sector || 'sin nicho definido';
+        const extraInstruction =
+          typeof instruction === 'string' ? instruction.trim().slice(0, 1000) : '';
+
+        const channelRules =
+          channel === 'whatsapp'
+            ? `Canal: WhatsApp. Cada variante es UN mensaje corto (máximo ~600 caracteres), sin asunto, listo para pegar. Conserva las variables {negocio} (destinatario), {cliente} (nombre del negocio que escribe) y {nicho} tal cual donde apliquen; no las sustituyas por datos inventados. Devuelve JSON: {"variants":[{"mensaje":"..."},{"mensaje":"..."},{"mensaje":"..."}]}`
+            : `Canal: correo. Cada variante trae asunto y HTML simple compatible con un editor de campañas (párrafos <p>, negritas <strong>, enlaces <a href="#"> solo si aplica; sin scripts, sin estilos externos, sin pie de baja porque el envío lo agrega). Conserva las variables {{nombre}}, {{empresa}} y {{giro}} tal cual donde apliquen; no las sustituyas por datos inventados. Devuelve JSON: {"variants":[{"asunto":"...","html":"..."},{"asunto":"...","html":"..."},{"asunto":"...","html":"..."}]}`;
+
+        const prompt = `Eres un copywriter para negocios locales. Propón 3 variantes DISTINTAS de mensaje según la intención, en español de México, en voz del negocio (primera persona plural), listas para que el usuario las revise y edite. Nada se envía automáticamente.
+
+Negocio que escribe: ${businessName}
+Nicho / ramo: ${nicho}
+Propuesta de valor: ${profile?.propuesta_de_valor || 'no definida'}
+Público objetivo: ${profile?.publico_objetivo || 'no definido'}
+Tono de marca: ${profile?.tono_marca || 'profesional'}
+Ubicación: ${profile?.ubicacion || 'no definida'}
+Servicios principales: ${Array.isArray(profile?.servicios_principales) ? profile.servicios_principales.join(', ') : 'no definidos'}
+
+Intención: ${intention.label}
+Objetivo: ${intention.objective}
+Guía de tono: ${intention.toneGuide}
+Llamado a la acción típico: ${intention.cta}
+${extraInstruction ? `Instrucción adicional del usuario: ${extraInstruction}` : ''}
+
+Reglas: no inventes precios, descuentos, fechas, promesas ni datos que no estén arriba; si falta un dato, deja un hueco entre corchetes como [fecha] o [precio]. ${channelRules}
+Responde SOLO con el JSON, sin texto alrededor.`;
+
+        let result: any;
+        try {
+          result = await callChatJSON(config, [
+            { role: 'system', content: 'Respondes solo JSON válido en español.' },
+            { role: 'user', content: prompt },
+          ]);
+        } catch (error: any) {
+          const status = error instanceof AIError ? error.status : 503;
+          return NextResponse.json(
+            { error: error?.message || 'No se pudo generar la propuesta con IA.' },
+            { status }
+          );
+        }
+
+        const rawVariants = Array.isArray(result?.variants) ? result.variants : [];
+        const variants = rawVariants
+          .filter((v: any) => v && typeof v === 'object')
+          .map((v: any) =>
+            channel === 'whatsapp'
+              ? { mensaje: String(v.mensaje || '').trim() }
+              : {
+                  asunto: String(v.asunto || '').trim(),
+                  html: String(v.html || '').trim(),
+                }
+          )
+          .filter((v: any) =>
+            channel === 'whatsapp' ? Boolean(v.mensaje) : Boolean(v.asunto && v.html)
+          )
+          .slice(0, 3);
+
+        if (variants.length === 0) {
+          return NextResponse.json(
+            { error: 'La IA no devolvió variantes válidas. Inténtalo de nuevo.' },
+            { status: 503 }
+          );
+        }
+
+        return NextResponse.json(
+          { variants, channel, intention: intention.key, nicho },
+          { status: 200 }
+        );
       }
 
       case 'get_business_profile': {
@@ -1337,7 +1466,7 @@ export async function POST(request: NextRequest) {
 
       default:
         return NextResponse.json({ 
-          error: 'Acción no válida. Usa: analyze_business, generate_content_plan, generate_image_prompt, get_analyses, get_plans, get_generated_images, save_business_profile, get_business_profile' 
+          error: 'Acción no válida. Usa: analyze_business, generate_content_plan, generate_image_prompt, get_analyses, get_plans, get_generated_images, save_business_profile, get_business_profile, generate_message_proposal' 
         }, { status: 400 });
     }
   } catch (error: any) {

@@ -4,6 +4,10 @@ import { getSupabaseAdmin } from '@/lib/supabase/admin';
 import { revalidatePath } from 'next/cache';
 import { cookies } from 'next/headers';
 import { getCurrentUser } from '@/app/actions/auth';
+import {
+  saveClientProfileFields,
+  saveClientWhatsAppMessage,
+} from '@/lib/clients/profile';
 
 export async function setActiveClient(clientId: string) {
   // Validar que el usuario tiene acceso al ambiente que intenta activar
@@ -41,7 +45,11 @@ export async function setActiveClient(clientId: string) {
   return { success: true };
 }
 
-export async function createClientAccount(name: string, slug?: string) {
+export async function createClientAccount(
+  name: string,
+  slug?: string,
+  ficha?: { sector?: string; whatsappMessage?: string }
+) {
   try {
     const currentUser = await getCurrentUser();
     if (!currentUser || currentUser.role !== 'root') {
@@ -85,13 +93,28 @@ export async function createClientAccount(name: string, slug?: string) {
       ]);
     }
 
+    // Ficha inicial opcional: nicho y mensaje de WhatsApp del cliente.
+    // Si falla, el cliente ya existe y la ficha se puede completar después
+    // desde Clientes → Ficha; se reporta sin falso éxito total.
+    let fichaWarning: string | undefined;
+    try {
+      if (ficha?.sector?.trim()) {
+        await saveClientProfileFields(newClient.id, { sector: ficha.sector });
+      }
+      if (ficha?.whatsappMessage?.trim()) {
+        await saveClientWhatsAppMessage(newClient.id, ficha.whatsappMessage);
+      }
+    } catch (fichaErr: any) {
+      fichaWarning = `Cliente creado, pero la ficha no se guardó: ${fichaErr?.message || fichaErr}. Complétala en Clientes → Ficha.`;
+    }
+
     // Activar el cliente recién creado
     await setActiveClient(newClient.id);
 
     revalidatePath('/dashboard', 'layout');
     revalidatePath('/dashboard');
     revalidatePath('/dashboard/clients');
-    return { success: true, client: newClient };
+    return { success: true, client: newClient, warning: fichaWarning };
   } catch (err: any) {
     return { success: false, error: err.message || 'Error al crear cliente' };
   }

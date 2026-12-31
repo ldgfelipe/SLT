@@ -5,6 +5,8 @@ import { allowedClientIds } from '@/lib/growth/access';
 import { Client } from '@/types/database';
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
+import { resolveWhatsAppTemplate } from '@/lib/messaging/whatsapp-message';
+import { getActiveBusinessProfile } from '@/lib/clients/profile';
 
 export const instant = false;
 
@@ -43,6 +45,18 @@ export default async function ProspectingPage() {
     console.warn('Error resolving active client in prospecting:', err);
   }
 
+  let whatsappTemplate = '';
+  let nicho = '';
+  if (activeClientId) {
+    try {
+      whatsappTemplate = await resolveWhatsAppTemplate(activeClientId);
+      const profile = await getActiveBusinessProfile(activeClientId);
+      nicho = profile?.sector || '';
+    } catch (err) {
+      console.warn('Error resolving WhatsApp message in prospecting:', err);
+    }
+  }
+
   return (
     <div className="flex flex-col h-full p-6 space-y-6 overflow-y-auto">
       <div>
@@ -61,7 +75,12 @@ export default async function ProspectingPage() {
       </div>
 
       {activeClientId ? (
-        <ProspectingSearch clientId={activeClientId} />
+        <ProspectingSearch
+          clientId={activeClientId}
+          clientName={currentClient?.name || ''}
+          nicho={nicho}
+          initialWhatsAppMessage={whatsappTemplate}
+        />
       ) : (
         <p className="text-sm text-slate-500">
           No hay un ambiente activo seleccionado. Elige un cliente en el menú para
